@@ -332,15 +332,16 @@ function margins(tr) {
 }
 
 /* ---------- 題材資金流向 ---------- */
-const TH_N = [[1, '當日'], [3, '近 3 日'], [5, '近 5 日'], [10, '近 10 日']], TH_W = [['all', '外資＋投信'], ['0', '外資'], ['1', '投信']];
-let themeData = null, thN = 1, thW = 'all', thPick = null;
+const TH_N = [[1, '當日'], [3, '近 3 日'], [5, '近 5 日'], [10, '近 10 日']], TH_W = [['all', '三大法人'], ['f', '外資'], ['t', '投信'], ['d', '自營商']],
+  TH_D = [['self', '自行買賣'], ['hedge', '避險'], ['both', '合計']], TH_ROW = { all: [0, 1, 3, 4], f: [0], t: [1], self: [3], hedge: [4], both: [3, 4] };   // themes.json 的欄位
+let themeData = null, thN = 1, thW = 'all', thD = 'self', thPick = null;
 function themes() {
   const btn = (list, key, on) => list.map(x => `<button data-${key}="${x[0]}" aria-pressed="${x[0] === on}">${x[1]}</button>`).join('');
-  $('th-n').innerHTML = btn(TH_N, 'n', thN); $('th-w').innerHTML = btn(TH_W, 'who', thW);
+  $('th-n').innerHTML = btn(TH_N, 'n', thN); $('th-w').innerHTML = btn(TH_W, 'who', thW); $('th-d').innerHTML = thW === 'd' ? btn(TH_D, 'dealer', thD) : '';
   const T = themeData, at = T ? T.dates.indexOf(cur.date) : -1;
   $('th-h').textContent = $('th-u').textContent = $('th-note').textContent = $('th-stocks').innerHTML = '';
   if (at < 0) { $('th-list').innerHTML = T ? '<p class="note">這一天沒有題材資料，請選較近的日期。</p>' : NONE; return; }
-  const by = new Map(stocks.map(s => [s.code, s])), who = thW === 'all' ? [0, 1] : [+thW];
+  const by = new Map(stocks.map(s => [s.code, s])), who = TH_ROW[thW === 'd' ? thD : thW];
   // 期間內任何一天缺資料就不顯示，避免金額少算
   const net = (code, end = at) => {
     if (end + 1 < thN) return null;
@@ -368,12 +369,51 @@ function themes() {
   };
   $('th-list').innerHTML = list.map(t => `<button class="th" data-th="${esc(t.name)}" aria-pressed="${t.name === thPick}"><span>${esc(t.name)}</span>${bar(t.net)}<span>${col(t.prev, 1)}</span><span>${col(t.gap, 1)}</span><span>${col(t.p, 2, '%')}</span><span>${f(t.share, 1)}%<small>${sg(t.more, 1)}</small></span></button>`).join('');
   const label = TH_N.find(x => x[0] === thN)[1];
-  $('th-note').innerHTML = `金額 = 買賣超股數 × 當日收盤價，為估算值，不含自營商。${thN === 1 ? '較前日 = 當日買賣超 − 前一個交易日買賣超' : `較${before} = ${label}買賣超 − 再往前 ${thN} 個交易日的買賣超`}，正數代表資金轉強。<span class="xs">漲跌為當日成分股平均。成交比重為當日占大盤成交值，小字是與前 5 日平均的差距。</span>同一檔股票可能屬於多個題材，金額不能相加。`;
+  $('th-note').innerHTML = `金額 = 買賣超股數 × 當日收盤價，為估算值。${thW === 'all' ? '三大法人 = 外資 + 投信 + 自營商（自行買賣與避險）。' : thW === 'd' ? '避險是券商因發行權證等商品而調節部位，不代表看多或看空。' : ''}${thN === 1 ? '較前日 = 當日買賣超 − 前一個交易日買賣超' : `較${before} = ${label}買賣超 − 再往前 ${thN} 個交易日的買賣超`}，正數代表資金轉強。<span class="xs">漲跌為當日成分股平均。成交比重為當日占大盤成交值，小字是與前 5 日平均的差距。</span>同一檔股票可能屬於多個題材，金額不能相加。`;
   $('th-prev').textContent = before; $('th-gap').textContent = '較' + before;
   const pick = list.find(t => t.name === thPick);
-  $('th-h').textContent = pick.name; $('th-u').textContent = `億元，${label}，${TH_W.find(x => x[0] === thW)[1]}`;
+  $('th-h').textContent = pick.name; $('th-u').textContent = `億元，${label}，${TH_W.find(x => x[0] === thW)[1]}${thW === 'd' ? `（${TH_D.find(x => x[0] === thD)[1]}）` : ''}`;
   const rows = pick.codes.map(c => ({ c, s: by.get(c), net: net(c), gap: diff(net(c), net(c, was)) })).filter(r => r.s).sort((a, b) => (b.net ?? -1e9) - (a.net ?? -1e9));
   $('th-stocks').innerHTML = table(['股票', '收盤', '漲跌幅', '買賣超', '較' + before], rows.map(r => [`<button class="link" data-c="${esc(r.c)}">${esc(r.s.name)}<small>${esc(r.c)}</small></button>`, f(r.s.c), col(r.s.p, 2, '%'), col(r.net, 1), col(r.gap, 1)]));
+}
+
+/* ---------- 大戶持股（每週） ---------- */
+const HO_T = [[0, '400 張以上'], [1, '1000 張以上']];   // 每週檔案的欄位：0 是 400 張以上，1 是 1000 張以上，2 是 10 張以下，3 是股東人數
+let holdDates = [], hoT = 0, hoPick = null;
+const holdFiles = new Map();
+const holdWeek = async d => {
+  if (!d) return null;
+  if (!holdFiles.has(d)) holdFiles.set(d, await getJSON(`data/holders/${d}.json`).catch(() => null));
+  return holdFiles.get(d);
+};
+async function holders() {
+  const day = cur.date, dates = holdDates.filter(d => d <= day), d1 = dates.at(-1), d0 = dates.at(-2);
+  const [now, old] = await Promise.all([holdWeek(d1), holdWeek(d0)]);
+  if (cur.date !== day) return;
+  $('ho-t').innerHTML = HO_T.map(x => `<button data-t="${x[0]}" aria-pressed="${x[0] === hoT}">${x[1]}</button>`).join('');
+  $('ho-d').textContent = now ? `${slash(d1)} 資料${old ? `，與 ${slash(d0)} 比較` : ''}` : '';
+  $('ho-h').textContent = $('ho-u').textContent = $('ho-note').textContent = $('ho-stocks').innerHTML = '';
+  if (!now || !themeData) { $('ho-list').innerHTML = $('ho-up').innerHTML = $('ho-down').innerHTML = holdDates.length && !now ? `<p class="note">大戶持股從 ${slash(holdDates[0])} 開始累積，請選之後的日期。</p>` : NONE; return; }
+  const by = new Map(stocks.map(s => [s.code, s])), gap = (c, j) => diff(now[c]?.[j], old?.[c]?.[j]);
+  const avg = a => { const v = a.filter(ok); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const name = c => `<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}<small>${esc(c)}</small></button>`;
+  const list = themeData.themes.map(t => {
+    const codes = t.codes.filter(c => now[c] && by.has(c));
+    return { name: t.name, codes, big: avg(codes.map(c => now[c][hoT])), dBig: avg(codes.map(c => gap(c, hoT))), small: avg(codes.map(c => now[c][2])), dSmall: avg(codes.map(c => gap(c, 2))) };
+  }).filter(t => t.codes.length).sort((a, b) => old ? (b.dBig ?? -99) - (a.dBig ?? -99) : b.big - a.big);
+  if (!list.some(t => t.name === hoPick)) hoPick = list[0]?.name;
+  $('ho-list').innerHTML = list.map(t => `<button class="th" data-th="${esc(t.name)}" aria-pressed="${t.name === hoPick}"><span>${esc(t.name)}</span><span class="lv"><i style="width:calc((100% - 62px)*${(t.big / 100).toFixed(4)})"></i>${f(t.big)}%</span><span>${col(t.dBig, 2)}</span><span>${f(t.small)}%</span><span>${col(t.dSmall, 2)}</span></button>`).join('') || NONE;
+  $('ho-note').innerHTML = `${old ? '' : '目前只有一週的資料，下一週起會顯示增減與排行。'}數字為成分股平均，增減單位是百分點。大戶包含外資、基金與公司派，重點看每週增減。<span class="xs">散戶指持股 10 張以下。</span>現金增資或減資也會讓比例變動。`;
+  const pick = list.find(t => t.name === hoPick);
+  if (pick) {
+    $('ho-h').textContent = pick.name; $('ho-u').textContent = HO_T[hoT][1];
+    $('ho-stocks').innerHTML = table(['股票', '大戶', '週增減', '散戶', '股東人數'], pick.codes.slice().sort((a, b) => old ? (gap(b, hoT) ?? -99) - (gap(a, hoT) ?? -99) : now[b][hoT] - now[a][hoT]).map(c => [name(c), f(now[c][hoT]) + '%', col(gap(c, hoT), 2), f(now[c][2]) + '%', f(now[c][3], 0)]));
+  }
+  const moved = old ? stocks.filter(s => !s.etf && gap(s.code, hoT)).map(s => s.code) : [];
+  for (const [id, sign] of [['ho-up', 1], ['ho-down', -1]]) {
+    const r = moved.filter(c => gap(c, hoT) * sign > 0).sort((a, b) => (gap(b, hoT) - gap(a, hoT)) * sign).slice(0, 10);
+    $(id).innerHTML = r.length ? table(['股票', '大戶', '週增減', '散戶增減', '人數增減'], r.map(c => [name(c), f(now[c][hoT]) + '%', col(gap(c, hoT), 2), col(gap(c, 2), 2), col(gap(c, 3), 0)])) : `<p class="note">${old ? '本週沒有變動。' : '需要兩週的資料才能比較，下一週起會顯示。'}</p>`;
+  }
 }
 
 function toStock(r) {
@@ -533,7 +573,7 @@ function chain() {
 function render() {
   stocks = cur.stocks.map(toStock);
   const tr = upTo(site.trend || []).slice(-TREND);
-  market(tr); institutions(tr); margins(tr); themes(); rank(); futures(tr);
+  market(tr); institutions(tr); margins(tr); themes(); holders(); rank(); futures(tr);
 }
 
 async function openStock(code) {
@@ -601,13 +641,24 @@ $('inst').onclick = e => {
 $('theme').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { n, who, th, c } = b.dataset;
+  const { n, who, dealer, th, c } = b.dataset;
   if (c) return openStock(c);
   if (n) thN = +n;
   if (who) thW = who;
+  if (dealer) thD = dealer;
   if (th) thPick = th;
   themes();
-  [...$('theme').querySelectorAll('button')].find(x => n ? x.dataset.n === n : who ? x.dataset.who === who : x.dataset.th === th)?.focus({ preventScroll: true });
+  [...$('theme').querySelectorAll('button')].find(x => n ? x.dataset.n === n : who ? x.dataset.who === who : dealer ? x.dataset.dealer === dealer : x.dataset.th === th)?.focus({ preventScroll: true });
+};
+$('holders').onclick = async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const { t, th, c } = b.dataset;
+  if (c) return openStock(c);
+  if (t) hoT = +t;
+  if (th) hoPick = th;
+  await holders();
+  [...$('holders').querySelectorAll('button')].find(x => t ? x.dataset.t === t : x.dataset.th === th)?.focus({ preventScroll: true });
 };
 $('rows').onclick = e => {
   const b = e.target.closest('button');
@@ -630,6 +681,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   }
   try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { themeData = await getJSON('data/themes.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { holdDates = (await getJSON('data/holders.json')).dates; } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
   $('fa').textContent = `最後更新：${site.updated}。`;
   await show(site.days[0]);

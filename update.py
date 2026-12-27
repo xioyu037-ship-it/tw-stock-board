@@ -24,8 +24,11 @@ BASE = "https://www.twse.com.tw/rwd/zh/"          # 證交所
 TAIFEX = "https://openapi.taifex.com.tw/v1/"     # 期交所開放資料，只提供最新交易日
 FINMIND = "https://api.finmindtrade.com/api/v4/data"  # 期貨歷史資料，免費方案限非商業用途並須標示來源
 TPEX = "https://www.tpex.org.tw/openapi/v1/"      # 櫃買中心開放資料
+TDCC = "https://openapi.tdcc.com.tw/v1/opendata/1-5"            # 集保戶股權分散表，只提供最新一週
+TDCC_CSV = "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"     # 同一份資料的 CSV，備用
 DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
+HOLDERS = DATA / "holders"   # 每週一個檔案
 THEMES = Path(__file__).resolve().parent / "themes.txt"   # 題材名單，可以自己修改
 TPE = timezone(timedelta(hours=8))
 PAUSE = 4            # 每次請求間隔秒數，太快會被暫時封鎖
@@ -36,6 +39,7 @@ INTRADAY_DAYS = 20   # 回補幾天的分時走勢與分 K
 KLINE_MONTHS = 24    # 日 K 回補幾個月
 FUTURES_DAYS = 400   # 期貨與選擇權的每日紀錄保留幾天（日曆天），約 13 個月份合約
 FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會重新整理
+KEEP_WEEKS = 104     # 大戶持股保留幾週
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
 INDICES = [("臺灣50指數", "臺灣50"), ("臺灣中型100指數", "中型100"), ("半導體類指數", "半導體"),
@@ -64,8 +68,8 @@ def log(*a):
     print(*a, flush=True)
 
 
-def request(url):
-    """讀取一個 JSON 網址，連線失敗時重試；被明確拒絕（4xx）就不重試。"""
+def request(url, parse=json.loads):
+    """讀取一個網址（預設是 JSON），連線失敗時重試；被明確拒絕（4xx）就不重試。"""
     global _last
     error = None
     for attempt in range(4):
@@ -74,9 +78,9 @@ def request(url):
             time.sleep(wait)
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (tw-stock-board)",
-                                                       "Accept": "application/json"})
+                                                       "Accept": "application/json" if parse is json.loads else "*/*"})
             with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as r:
-                return json.loads(r.read().decode("utf-8-sig"))
+                return parse(r.read().decode("utf-8-sig"))
         except urllib.error.HTTPError as e:
             error = e
             if 400 <= e.code < 500 and e.code != 429:
@@ -214,10 +218,11 @@ def fetch_inst(d):
 
 
 def fetch_flow(d):
-    """每檔股票的外資、投信買賣超（股）：{代號: [外資, 投信]}"""
+    """每檔股票的買賣超（股）：{代號: [外資, 投信, 自營商自行買賣, 自營商避險]}"""
     body = get("fund/T86", date=ymd(d), selectType="ALLBUT0999")
     check_date(body, d)
-    return {text(r["證券代號"]): [num(r["外陸資買賣超股數(不含外資自營商)"]), num(r["投信買賣超股數"])]
+    return {text(r["證券代號"]): [num(r["外陸資買賣超股數(不含外資自營商)"]), num(r["投信買賣超股數"]),
+                                   num(r["自營商買賣超股數(自行買賣)"]), num(r["自營商買賣超股數(避險)"])]
             for r in as_dicts(body)}
 
 
@@ -564,6 +569,52 @@ def fetch_otc():
     return out
 
 
+def fetch_holders():
+    """最新一週的股權分散表。傳回 (日期, {代號: [400張以上%, 1000張以上%, 10張以下%, 股東人數, 千張大戶人數]})
+
+    持股分級：1-3 是 1 萬股以下，12-15 是超過 40 萬股，15 是超過 100 萬股，17 是合計。
+    占比用股數重新計算，因為原始資料的占比只到小數第二位，相加會有誤差。
+    """
+    try:
+        rows = request(TDCC)
+    except RuntimeError as e:
+        log(f"  改用 CSV：{e}")
+        rows = request(TDCC_CSV, lambda s: list(csv.DictReader(io.StringIO(s))))
+    day, table = None, {}
+    for r in rows:
+        r = {k.strip("\ufeff \""): v for k, v in r.items() if k}
+        code = text(r["證券代號"])
+        if not re.fullmatch(r"[1-9]\d{3}", code):   # 只留普通股
+            continue
+        day = day or text(r["資料日期"])
+        table.setdefault(code, {})[int(r["持股分級"])] = (num(r["人數"]) or 0, num(r["股數"]) or 0)
+    if not day or len(table) < 500:
+        raise ValueError(f"股權分散表只有 {len(table)} 檔股票")
+    out = {}
+    for code, t in table.items():
+        people, total = t.get(17, (0, 0))
+        if not total:
+            continue
+        pct = lambda levels: round(sum(t.get(i, (0, 0))[1] for i in levels) / total * 100, 2)
+        out[code] = [pct(range(12, 16)), pct([15]), pct(range(1, 4)), people, t.get(15, (0, 0))[0]]
+    return iso(day), out
+
+
+def update_holders(today):
+    """每週更新一次。距離上一份資料未滿 7 天就不用抓。"""
+    HOLDERS.mkdir(parents=True, exist_ok=True)
+    files = sorted(HOLDERS.glob("*.json"))
+    if not files or (today - date.fromisoformat(files[-1].stem)).days >= 7:
+        got = attempt("大戶持股", fetch_holders)
+        if got and not (HOLDERS / f"{got[0]}.json").exists():
+            save(HOLDERS / f"{got[0]}.json", got[1])
+            log(f"  已儲存 {got[0]} 的大戶持股（{len(got[1])} 檔）")
+    files = sorted(HOLDERS.glob("*.json"))
+    for f in files[:-KEEP_WEEKS]:
+        f.unlink()
+    save(DATA / "holders.json", {"dates": [f.stem for f in files[-KEEP_WEEKS:]]})
+
+
 def load(path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -654,7 +705,7 @@ def update_day(d, intraday):
 
     if not day.get("inst"):
         fill("inst", fetch_inst)
-    if not day.get("flow"):
+    if len(next(iter((day.get("flow") or {}).values()), [])) < 4:  # 舊檔案沒有自營商，重抓一次
         fill("flow", fetch_flow)
     if "exEtf" not in (day.get("margin") or {}):
         fill("margin", fetch_margin)
@@ -772,10 +823,13 @@ def read_themes():
 
 
 def build_themes(recent):
-    """題材股每天的外資與投信買賣超金額（萬元，以股數乘收盤價估算）和成交金額（萬元）。"""
+    """題材股每天的金額（萬元）：[外資, 投信, 成交金額, 自營商自行買賣, 自營商避險]。
+
+    買賣超金額以股數乘收盤價估算。
+    """
     themes = read_themes()
     codes = {c for t in themes for c in t["codes"]}
-    rows = {c: [[None] * len(recent) for _ in range(3)] for c in codes}
+    rows = {c: [[None] * len(recent) for _ in range(5)] for c in codes}
     for i, day in enumerate(recent):
         flow = day.get("flow")
         for s in day["stocks"]:
@@ -784,7 +838,8 @@ def build_themes(recent):
             close, r = s[7], rows[s[0]]
             r[2][i] = round((s[3] or 0) / 1e4)
             if flow:
-                for j, n in enumerate(flow.get(s[0], [0, 0])):  # 不在名單上代表當天沒有買賣
+                width = len(next(iter(flow.values())))
+                for j, n in zip((0, 1, 3, 4), flow.get(s[0], [0] * width)):  # 不在名單上代表當天沒有買賣
                     r[j][i] = round((n or 0) * (close or 0) / 1e4)
     missing = sorted(c for c in codes if all(v is None for v in rows[c][2]))
     if missing:
@@ -806,7 +861,7 @@ def summarize(files, trading):
             continue  # 中間缺了某一天，累計會不正確
         total = {}
         for x in window:
-            for code, (foreign, trust) in x["flow"].items():
+            for code, (foreign, trust, *_) in x["flow"].items():
                 t = total.setdefault(code, [0, 0])
                 t[0] += foreign or 0
                 t[1] += trust or 0
@@ -868,6 +923,8 @@ def main():
     if not files:
         sys.exit("沒有抓到任何交易日的資料")
     trend = summarize(files, sorted(market))
+    log("大戶持股")
+    update_holders(today)
     log("台指期全日盤")
     update_ticks(files)
     update_tx_kline(files, today)

@@ -59,11 +59,12 @@ button{cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offse
 #rows td{padding-block:4px}td.g,th.g{text-align:center;width:132px}td.g svg{display:block;margin:auto}td.g a{display:inline-block;padding:7px 10px;color:var(--blue);text-decoration:none}td.g a:hover{text-decoration:underline}
 .st{border:0;background:none;padding:0;min-height:36px;width:28px;font-size:18px;color:var(--mute);vertical-align:middle}.st[aria-pressed=true]{color:var(--amber)}
 .lim{padding:1px 5px;border-radius:3px;color:var(--card)}.lim.up{background:var(--up);color:var(--card)}.lim.down{background:var(--down);color:var(--card)}
-#th-stocks{font-size:14px}#th-stocks :is(th,td){padding-inline:4px}#th-stocks .link small{margin-left:3px;font-size:11px}
+:is(#th-stocks,#holders .scroll){font-size:14px}:is(#th-stocks,#holders .scroll) :is(th,td){padding-inline:4px}:is(#th-stocks,#holders .scroll) .link small{margin-left:3px;font-size:11px}
 .th{display:grid;grid-template-columns:112px minmax(0,1fr) 64px 74px 62px 92px;align-items:center;gap:8px;width:100%;text-align:right;font-size:14px}
 div.th{font-size:13px;padding:6px 8px;background:var(--head)}.th span:first-child{text-align:left}div.th span:nth-child(2){text-align:center}
 button.th{border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:0 8px;min-height:38px}#th-list button:last-child{border-bottom:0}
 button.th:hover{background:var(--head)}button.th[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 13%,var(--card));font-weight:700}
+#holders .th{grid-template-columns:112px minmax(0,1fr) 64px 74px 64px}.lv{display:flex;align-items:center;gap:8px;height:38px;font-weight:400}.lv i{height:18px;background:var(--blue);opacity:.75}
 .fl{position:relative;height:38px}.fl::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--mute)}
 .fl i{position:absolute;top:10px;height:18px}.fl em{position:absolute;top:0;line-height:38px;font-style:normal;font-weight:400;font-size:13px}
 .th small{color:var(--mute);font-weight:400;font-size:12px;margin-left:4px}
@@ -87,15 +88,15 @@ dialog::backdrop{background:#0008}
 .ohlc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.ohlc div{border:1px solid var(--line);border-radius:4px;padding:6px 8px}.ohlc dt{font-size:12px;color:var(--mute)}.ohlc dd{margin:0;font-size:16px}
 footer{padding:22px 0 36px;font-size:13px;color:var(--mute)}footer a{color:inherit}footer p{margin:4px 0}
 #msg{margin:14px 0 0;color:var(--mute)}
-@media(max-width:1000px){#th-card{grid-column:1/-1}.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}.th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),.xs{display:none}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1000px){#th-card,#ho-card{grid-column:1/-1}.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}#theme .th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),#holders .th>span:nth-child(n+4),.xs{display:none}#holders .th{grid-template-columns:96px minmax(0,1fr) 56px}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
 header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:space-between}nav{order:3;flex:1 0 100%}html{scroll-padding-top:104px}.scroll .name{position:sticky;left:0;background:var(--card);max-width:42vw}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header><div class="w"><b>看板</b>
-<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#deriv">期貨選擇權</a><a href="#theme">題材</a><a href="#rank">個股排行</a></nav>
+<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#deriv">期貨選擇權</a><a href="#theme">題材</a><a href="#holders">大戶</a><a href="#rank">個股排行</a></nav>
 <select id="day" aria-label="選擇交易日"></select></div></header>
 <main class="w">
 <p id="msg" role="status">正在讀取資料…</p>
@@ -138,8 +139,15 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 </div></section>
 
 <section id="theme"><h2>題材資金流向</h2><div class="grid">
-<div class="card wide"><div class="bar"><div class="tabs" id="th-n" role="group" aria-label="期間"></div><div class="tabs" id="th-w" role="group" aria-label="法人"></div></div><div class="th mute" aria-hidden="true"><span>題材</span><span>買賣超（億）</span><span id="th-prev">前日</span><span id="th-gap">較前日</span><span>漲跌</span><span>成交比重</span></div><div id="th-list"></div><p class="note" id="th-note"></p></div>
+<div class="card wide"><div class="bar"><div class="tabs" id="th-n" role="group" aria-label="期間"></div><div class="tabs" id="th-w" role="group" aria-label="法人"></div><div class="tabs" id="th-d" role="group" aria-label="自營商類別"></div></div><div class="th mute" aria-hidden="true"><span>題材</span><span>買賣超（億）</span><span id="th-prev">前日</span><span id="th-gap">較前日</span><span>漲跌</span><span>成交比重</span></div><div id="th-list"></div><p class="note" id="th-note"></p></div>
 <div class="card" id="th-card"><div class="top"><h3 id="th-h"></h3><span class="mute" id="th-u"></span></div><div class="scroll" id="th-stocks"></div></div>
+</div></section>
+
+<section id="holders"><h2>大戶持股</h2><div class="grid">
+<div class="card wide"><div class="bar"><div class="tabs" id="ho-t" role="group" aria-label="大戶門檻"></div><span class="mute" id="ho-d"></span></div><div class="th mute" aria-hidden="true"><span>題材</span><span>大戶持股比例</span><span>週增減</span><span>散戶比例</span><span>週增減</span></div><div id="ho-list"></div><p class="note" id="ho-note"></p></div>
+<div class="card" id="ho-card"><div class="top"><h3 id="ho-h"></h3><span class="mute" id="ho-u"></span></div><div class="scroll" id="ho-stocks"></div></div>
+<div class="card half"><div class="top"><h3>本週大戶增加最多</h3><span class="mute">百分點</span></div><div class="scroll" id="ho-up"></div></div>
+<div class="card half"><div class="top"><h3>本週大戶減少最多</h3><span class="mute">百分點</span></div><div class="scroll" id="ho-down"></div></div>
 </div></section>
 
 <section id="rank"><h2>個股排行</h2><div class="card">
@@ -147,7 +155,7 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交值（億）</th><th>成交量（張）</th><th class="g">當日高低</th><th class="g">當日走勢</th></tr></thead><tbody id="rows"></tbody></table></div>
 </div></section>
 </main>
-<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>；期貨與選擇權歷史資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
+<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>、<a href="https://www.tdcc.com.tw/">臺灣集中保管結算所</a>；期貨與選擇權歷史資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
 <dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="line" id="dp"></div><dl class="ohlc" id="do"></dl><div class="ch" id="c-stock"></div><p class="note" id="dn"></p><button id="dx" style="margin-top:10px">關閉</button></dialog>
 <script src="app.js"></script>
 </body>
