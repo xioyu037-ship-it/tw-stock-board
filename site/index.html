@@ -60,6 +60,10 @@ button{cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offse
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar .tabs{border:0;margin:0}
 #q{flex:1 1 180px;max-width:280px;font-size:16px}
 .note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.sm{min-height:32px;padding:0 10px;font-size:13px}
+.per{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-bottom:8px}.per button{flex:none;min-height:36px}
+.kbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;min-height:36px;margin-top:4px}.kbar .r{margin-left:auto;display:flex;gap:6px}.kbar button{min-width:36px}
+.k svg{cursor:grab;touch-action:pan-y}.card.full .ch.tall svg{height:min(62vh,560px)}
 .oi{max-height:440px;overflow-y:auto}
 .oi div{display:grid;grid-template-columns:minmax(0,1fr) 58px minmax(0,1fr);align-items:center;font-size:13px;line-height:22px}
 .oi b{text-align:center;font-weight:500}.oi .at b{background:var(--ink);color:var(--card);border-radius:3px}
@@ -86,8 +90,8 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 
 <section id="market"><h2>台股大盤</h2>
 <div class="grid">
-<div class="card half"><h3>加權指數</h3><div class="line" id="tw"></div><div class="ch tall" id="c-tw"></div></div>
-<div class="card half"><h3>櫃買指數</h3><div class="line" id="otc"></div><div class="ch tall" id="c-otc"></div></div>
+<div class="card half"><div class="top"><h3>加權指數</h3><button class="sm" data-zoom="tw">放大</button></div><div class="line" id="tw"></div><div class="tabs per" id="p-tw" role="group" aria-label="加權指數圖表週期"></div><div class="ch tall" id="c-tw"></div></div>
+<div class="card half"><div class="top"><h3>櫃買指數</h3><button class="sm" data-zoom="otc">放大</button></div><div class="line" id="otc"></div><div class="tabs per" id="p-otc" role="group" aria-label="櫃買指數圖表週期"></div><div class="ch tall" id="c-otc"></div></div>
 </div><div class="tiles" id="tiles"></div></section>
 
 <section id="inst"><h2>三大法人</h2><div class="grid">

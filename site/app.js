@@ -33,7 +33,11 @@ const charts = new Map();
 const ro = new ResizeObserver(es => es.forEach(e => charts.get(e.target)?.()));
 function mount(id, draw) {
   const el = $(id);
-  if (!el.firstChild) el.innerHTML = '<svg role="img"></svg><div class="tip" hidden></div>';
+  if (el.firstElementChild?.tagName !== 'svg') el.innerHTML = '<svg role="img"></svg><div class="tip" hidden></div>';
+  while (el.children[2]) el.children[2].remove();   // 圖例與控制列
+  el.classList.remove('k');
+  el.children[1].hidden = true;
+  Object.assign(el.children[0], { onpointerdown: null, onpointerup: null, onpointercancel: null });
   charts.set(el, () => { if (el.clientWidth) draw(el.children[0], el.children[1], el.clientWidth, el.children[0].clientHeight); });
   ro.observe(el);
   charts.get(el)();
@@ -105,7 +109,6 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
   });
   if (legend) {
     const el = $(id);
-    if (el.children[2]) el.children[2].remove();
     el.insertAdjacentHTML('beforeend', `<div class="leg">${series.map(k => `<span><span class="dot" style="background:${k.color}"></span>${k.name}</span>`).join('')}</div>`);
   }
 }
@@ -127,6 +130,104 @@ function intraday(id, d, prev) {
   });
 }
 
+/* ---------- K 線 ---------- */
+const PERIODS = { tw: [['line', '走勢'], ['5', '5分K'], ['15', '15分K'], ['30', '30分K'], ['60', '60分K'], ['D', '日K'], ['W', '週K'], ['M', '月K']],
+  otc: [['line', '走勢'], ['D', '日K'], ['W', '週K'], ['M', '月K']] };
+const MA = [[5, 'var(--amber)'], [20, 'var(--blue)'], [60, 'var(--pink)']];
+const period = { tw: 'line', otc: 'line' }, view = { tw: {}, otc: {} };
+try { const p = JSON.parse(localStorage.getItem('period') || '{}'); for (const k in period) if (PERIODS[k].some(x => x[0] === p[k])) period[k] = p[k]; } catch { /* 無痕模式 */ }
+let kline = null;
+
+// 合併多根 K 棒。b: {label, key, o, h, l, c, v}
+const merge = (bars, keyOf) => {
+  const out = [];
+  bars.forEach(b => {
+    const k = keyOf(b), t = out.at(-1);
+    if (t && t.k === k) { t.h = Math.max(t.h, b.h); t.l = Math.min(t.l, b.l); t.c = b.c; t.v = ok(t.v) && ok(b.v) ? t.v + b.v : null; t.to = b.to; }
+    else out.push({ ...b, k });
+  });
+  return out;
+};
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const monday = d => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - (x.getUTCDay() + 6) % 7); return x.toISOString().slice(0, 10); };
+function bars(key, p) {
+  if (/^\d+$/.test(p)) {
+    const n = +p, all = Object.entries(kline?.m5 || {}).filter(x => x[0] <= cur.date).sort((a, b) => a[0] < b[0] ? -1 : 1)
+      .flatMap(([d, k]) => k.map((b, i) => ({ d, i, from: 540 + i * 5, to: 545 + i * 5, o: b[0], h: b[1], l: b[2], c: b[3], v: b[4] / 100 })));
+    return merge(all, b => b.d + Math.floor(b.i * 5 / n)).map(b => ({ ...b, name: `${slash(b.d)} ${hm(b.from)}–${hm(b.to)}` }));
+  }
+  const raw = key === 'tw' ? (kline?.day || []).map(r => ({ d: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: ok(r[5]) ? r[5] / E : null }))
+    : (site.otc || []).map(r => ({ d: r[0], o: r[3], h: r[4], l: r[5], c: r[1], v: null }));
+  const day = raw.filter(b => b.d <= cur.date && [b.o, b.h, b.l, b.c].every(ok)).map(b => ({ ...b, to: b.d }));
+  if (p === 'D') return day.map(b => ({ ...b, name: slash(b.d) }));
+  return merge(day, b => p === 'W' ? monday(b.d) : b.d.slice(0, 7)).map(b => ({ ...b, name: b.d === b.to ? slash(b.d) : `${slash(b.d)}–${md(b.to)}` }));
+}
+function candles(key, all, p) {
+  const id = 'c-' + key;
+  if (all.length < 2) return empty(id);
+  const v = view[key], minute = /^\d+$/.test(p), hasVol = all.some(b => ok(b.v)), dg = 2;
+  const avg = MA.map(([n]) => { let s = 0; return all.map((b, i) => { s += b.c - (i >= n ? all[i - n].c : 0); return i >= n - 1 ? s / n : null; }); });
+  mount(id, (svg, tip, W, H) => {
+    const L = 52, R = 10, T = 8, B = 22, H1 = hasVol ? (H - B) * .76 : H - B, V0 = H1 + 12, V1 = H - B, inner = W - L - R;
+    const n = Math.max(2, Math.min(all.length, v.n || Math.max(24, Math.round(inner / 9))));
+    v.shown = n; v.off = Math.max(0, Math.min(all.length - n, v.off || 0));
+    const s0 = all.length - n - Math.round(v.off), show = all.slice(s0, s0 + n), band = inner / n, X = i => L + band * (i + .5);
+    const a = scale([...show.flatMap(b => [b.h, b.l]), ...avg.flatMap(m => m.slice(s0, s0 + n))]), Y = z => T + (a.hi - z) / (a.hi - a.lo) * (H1 - T);
+    let s = a.ticks.map(t => `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${f(t, t % 1 ? 1 : 0)}</text>`).join('');
+    // 時間軸：分 K 標日期與整點，日 K 標月份，週 K 與月 K 標年月
+    const marks = [], put = (i, t) => { const x = X(i); if (x < L + 16 || x > W - R - 16 || marks.some(m => Math.abs(m[0] - x) < 54)) return; marks.push([x, t]); };
+    const last = i => s0 + i > 0 ? all[s0 + i - 1] : null;
+    show.forEach((b, i) => { const q0 = last(i); if (!q0) return; if (minute ? q0.d !== b.d : q0.d.slice(0, 7) !== b.d.slice(0, 7)) put(i, minute ? md(b.d) : b.d.slice(0, 7).replace('-', '/')); });
+    if (minute) show.forEach((b, i) => { if (b.from % 60 === 0 && b.from > 540) put(i, hm(b.from)); });
+    if (!marks.length) show.forEach((b, i) => put(i, minute ? hm(b.from) : md(b.d)));
+    s += marks.map(m => `<text x="${m[0]}" y="${H - 5}" text-anchor="middle">${m[1]}</text>`).join('');
+    const vm = Math.max(...show.map(b => b.v || 0), 1e-9), w = Math.max(1, Math.min(18, band * .7));
+    show.forEach((b, i) => {
+      const x = X(i), c = b.c > b.o ? 'var(--up)' : b.c < b.o ? 'var(--down)' : 'var(--mute)', y = Y(Math.max(b.o, b.c)), h = Math.max(1, Math.abs(Y(b.o) - Y(b.c)));
+      s += `<path d="M${x.toFixed(1)},${Y(b.h).toFixed(1)}V${Y(b.l).toFixed(1)}" stroke="${c}"/><rect x="${(x - w / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${c}"/>`;
+      if (ok(b.v)) { const vh = b.v / vm * (V1 - V0); s += `<rect x="${(x - w / 2).toFixed(1)}" y="${(V1 - vh).toFixed(1)}" width="${w.toFixed(1)}" height="${vh.toFixed(1)}" fill="${c}" opacity=".5"/>`; }
+    });
+    avg.forEach((m, k) => {
+      const pts = m.slice(s0, s0 + n).map((z, i) => ok(z) ? `${X(i).toFixed(1)},${Y(z).toFixed(1)}` : null).filter(Boolean);
+      if (pts.length > 1) s += `<path d="M${pts.join('L')}" fill="none" stroke="${MA[k][1]}" stroke-width="1.5"/>`;
+    });
+    s += `<path d="M${L},${V1}H${W - R}" stroke="var(--line)"/>`;
+    svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
+    hover(svg, tip, L, band, n, X(0), W, i => {
+      const b = show[i], q0 = last(i), g = q0 ? b.c - q0.c : null;
+      return `${b.name}<br>開 ${f(b.o, dg)}　高 ${f(b.h, dg)}<br>低 ${f(b.l, dg)}　收 ${f(b.c, dg)}` + (ok(g) ? `<br>漲跌 ${col(g, dg)}（${col(g / q0.c * 100, 2, '%')}）` : '') + (ok(b.v) ? `<br>成交 ${f(b.v, b.v < 100 ? 1 : 0)} 億` : '')
+        + '<br>' + MA.map((m, k) => ok(avg[k][s0 + i]) ? `<span style="color:${m[1]}">MA${m[0]} ${f(avg[k][s0 + i], dg)}</span>` : '').filter(Boolean).join('<br>');
+    });
+    // 左右拖曳看更早的 K 線
+    const tipMove = svg.onpointermove, redraw = charts.get($(id));
+    svg.onpointerdown = e => { v.drag = { x: e.clientX, off: v.off }; svg.setPointerCapture(e.pointerId); };
+    svg.onpointerup = svg.onpointercancel = () => { v.drag = null; };
+    svg.onpointermove = e => {
+      if (!v.drag) return tipMove(e);
+      const off = Math.max(0, Math.min(all.length - n, v.drag.off + Math.round((e.clientX - v.drag.x) / band)));
+      if (off !== v.off) { v.off = off; redraw(); }
+    };
+  });
+  const el = $(id);
+  el.classList.add('k');
+  el.insertAdjacentHTML('beforeend', `<div class="kbar">${MA.map(m => `<span style="color:${m[1]}">MA${m[0]}</span>`).join('')}<span class="mute">左右拖曳看更早</span><span class="r"><button class="sm" data-k="${key}" data-z="old" aria-label="往前">◀</button><button class="sm" data-k="${key}" data-z="new" aria-label="往後">▶</button><button class="sm" data-k="${key}" data-z="in" aria-label="放大 K 棒">＋</button><button class="sm" data-k="${key}" data-z="out" aria-label="縮小 K 棒">－</button></span></div>`);
+}
+async function drawIndex(key) {
+  const p = period[key], id = 'c-' + key;
+  $('p-' + key).innerHTML = PERIODS[key].map(x => `<button data-k="${key}" data-p="${x[0]}" aria-pressed="${x[0] === p}">${x[1]}</button>`).join('');
+  if (p === 'line') {
+    const t = cur.taiex;
+    if (key === 'tw' && cur.intra) return intraday(id, cur.intra, t.close - t.chg);
+    const m = upTo(key === 'tw' ? site.market : site.otc || []).slice(-60);
+    return plot(id, m.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: m.map(r => r[1]), digits: 2 }], { fill: true, legend: false });
+  }
+  if (key === 'tw' && !kline) {
+    try { kline = await getJSON('data/kline.json'); } catch { return empty(id); }
+    if (period[key] !== p) return;
+  }
+  candles(key, bars(key, p), p);
+}
+
 /* ---------- 各區塊 ---------- */
 const upTo = rows => rows.filter(r => (r.date || r[0]) <= cur.date);
 const headline = (v, g, extra = '') => `<span class="big ${cl(g)}">${f(v)}</span><span class="${cl(g)}">${tri(g)} ${f(Math.abs(g))}　${sg(g / (v - g) * 100)}%</span>${extra}`;
@@ -134,11 +235,10 @@ const headline = (v, g, extra = '') => `<span class="big ${cl(g)}">${f(v)}</span
 function market(tr) {
   const t = cur.taiex, b = cur.breadth, i = cur.inst, g = cur.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
-  if (cur.intra) intraday('c-tw', cur.intra, t.close - t.chg);
-  else { const m = upTo(site.market).slice(-60); plot('c-tw', m.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: m.map(r => r[1]), digits: 2 }], { fill: true, legend: false }); }
-  const o = upTo(site.otc || []).slice(-60), last = o.at(-1);
-  $('otc').innerHTML = last && last[0] === cur.date ? headline(last[1], last[2], '<span class="r mute">日線</span>') : '';
-  plot('c-otc', o.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: o.map(r => r[1]), digits: 2 }], { fill: true, legend: false });
+  view.tw.off = view.otc.off = 0;
+  drawIndex('tw'); drawIndex('otc');
+  const last = upTo(site.otc || []).at(-1);
+  $('otc').innerHTML = last && last[0] === cur.date ? headline(last[1], last[2]) : '';
 
   const fut = cur.fut || {}, front = (fut.tx || []).slice().sort((a, b) => b[5] - a[5])[0], pc = fut.pc;
   $('tiles').innerHTML = [
@@ -286,6 +386,24 @@ async function show(d) {
 /* ---------- 操作 ---------- */
 $('day').onchange = e => show(e.target.value);
 $('exp').onchange = chain;
+$('market').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const { k, p, z, zoom } = b.dataset;
+  if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); c.classList.toggle('half', !on); b.textContent = on ? '縮小' : '放大'; return; }
+  if (p) {
+    period[k] = p; view[k] = {};
+    try { localStorage.setItem('period', JSON.stringify(period)); } catch { /* 無痕模式 */ }
+    drawIndex(k); $('p-' + k).querySelector(`[data-p="${p}"]`).focus({ preventScroll: true });
+    return;
+  }
+  const v = view[k], n = v.shown;
+  if (z === 'in') v.n = Math.max(12, Math.round(n / 1.4));
+  if (z === 'out') v.n = Math.round(n * 1.4);
+  if (z === 'old') v.off += Math.round(n / 2);
+  if (z === 'new') v.off -= Math.round(n / 2);
+  charts.get($('c-' + k))?.();
+};
 $('kind').onchange = e => { kind = e.target.value; limit = PAGE; rank(); };
 $('q').oninput = e => { q = e.target.value; limit = PAGE; rank(); };
 $('more').onclick = () => { limit += 50; rank(); };
