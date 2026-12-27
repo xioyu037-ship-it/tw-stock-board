@@ -19,6 +19,7 @@ from pathlib import Path
 
 BASE = "https://www.twse.com.tw/rwd/zh/"          # 證交所
 TAIFEX = "https://openapi.taifex.com.tw/v1/"     # 期交所開放資料，只提供最新交易日
+FINMIND = "https://api.finmindtrade.com/api/v4/data"  # 期貨歷史資料，免費方案限非商業用途並須標示來源
 TPEX = "https://www.tpex.org.tw/openapi/v1/"      # 櫃買中心開放資料
 DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
@@ -29,6 +30,7 @@ HISTORY_DAYS = 60    # 個股走勢圖用幾個交易日
 CHART_MONTHS = 6     # 大盤走勢圖回補幾個月
 INTRADAY_DAYS = 20   # 回補幾天的分時走勢與分 K
 KLINE_MONTHS = 24    # 日 K 回補幾個月
+FUTURES_DAYS = 730   # 期貨與法人留倉的歷史回補幾天（日曆天）
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
 INDICES = [("臺灣50指數", "臺灣50"), ("臺灣中型100指數", "中型100"), ("半導體類指數", "半導體"),
@@ -500,6 +502,65 @@ def update_derivatives(trading):
             log(f"  已更新 {d}")
 
 
+def finmind(dataset, code, start, end):
+    query = urllib.parse.urlencode({"dataset": dataset, "data_id": code, "start_date": start, "end_date": end})
+    body = request(FINMIND + "?" + query)
+    if body.get("status") != 200:
+        raise RuntimeError(f"FinMind：{body.get('msg')}")
+    return body["data"]
+
+
+def net_oi(r):
+    return r["long_open_interest_balance_volume"] - r["short_open_interest_balance_volume"]
+
+
+def who(r):
+    return next(WHO[v[:2]] for v in map(str, r.values()) if v[:2] in WHO)
+
+
+def fetch_futures_history(start, end):
+    """只留網頁要畫的數字：主力月份行情，以及三大法人的淨未平倉口數"""
+    out = {}
+    for r in finmind("TaiwanFuturesDaily", "TX", start, end):
+        if r["trading_session"] == "position" and re.fullmatch(r"\d{6}", str(r["contract_date"])):
+            day = out.setdefault(r["date"], {})
+            if r["close"] and (not day.get("tx") or r["open_interest"] > day["tx"][4]):  # 未平倉最多的是主力月
+                day["tx"] = [str(r["contract_date"]), r["close"], r["spread"], r["volume"], r["open_interest"]]
+    for r in finmind("TaiwanFuturesInstitutionalInvestors", "TX", start, end):
+        out.setdefault(r["date"], {}).setdefault("inst", {})[who(r)] = net_oi(r)
+    for r in finmind("TaiwanOptionInstitutionalInvestors", "TXO", start, end):
+        side = "call" if "買權" in r.values() or "call" in r.values() else "put"
+        out.setdefault(r["date"], {}).setdefault("opt", {}).setdefault(who(r), {})[side] = net_oi(r)
+    return out
+
+
+def update_futures_history(files, today):
+    """期貨歷史。第一次補兩年，之後只補最近幾天；期交所有公布的日子以期交所為準。"""
+    old = load(DATA / "futures.json", {})
+    rows = {r["date"]: r for r in old.get("rows", [])}
+    first = today - timedelta(days=FUTURES_DAYS)
+    start = date.fromisoformat(max(rows)) - timedelta(days=10) if old.get("complete") else first
+    ok = True
+    while start <= today:
+        end = min(start + timedelta(days=364), today)
+        found = attempt(f"期貨歷史 {start}", fetch_futures_history, start.isoformat(), end.isoformat())
+        ok = ok and found is not None
+        for d, value in (found or {}).items():
+            rows[d] = {**rows.get(d, {}), **value, "date": d}
+        start = end + timedelta(days=1)
+    for f in files[-15:]:
+        x = load(f, {})
+        fut = x.get("fut") or {}
+        row = {k: fut[k] for k in ("inst", "opt") if fut.get(k)}
+        if fut.get("tx"):
+            m = max(fut["tx"], key=lambda r: r[5] or 0)
+            row["tx"] = [m[0], m[1], m[2], m[3], m[5]]
+        if row:
+            rows[x["date"]] = {**rows.get(x["date"], {}), **row, "date": x["date"]}
+    keep = sorted(d for d in rows if d >= first.isoformat() and rows[d].get("tx"))
+    save(DATA / "futures.json", {"complete": bool(old.get("complete") or (ok and keep)), "rows": [rows[d] for d in keep]})
+
+
 def summarize(files, trading):
     """由每日檔案整理出 10 日累計買賣超、個股收盤走勢與各項趨勢。"""
     days = [load(f, {}) for f in files]
@@ -573,6 +634,8 @@ def main():
     if not files:
         sys.exit("沒有抓到任何交易日的資料")
     trend = summarize(files, sorted(market))
+    log("期貨歷史")
+    update_futures_history(files, today)
     log("K 線")
     update_kline(market, files, today)
     save(DATA / "index.json", {"updated": now.strftime("%Y/%m/%d %H:%M"), "days": [f.stem for f in reversed(files)],

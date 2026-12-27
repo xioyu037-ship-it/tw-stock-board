@@ -31,13 +31,15 @@
 | 個股行情、指數、類股、漲跌家數 | 證交所 `afterTrading/MI_INDEX` |
 | 加權指數分時走勢、每分鐘成交金額 | 證交所 `TAIEX/MI_5MINS_INDEX`、`afterTrading/MI_5MINS` |
 | 大盤歷史走勢 | 證交所 `afterTrading/FMTQIK` |
+| 加權指數日 K（週 K、月 K 由此合併；分 K 由 5 秒指數計算） | 證交所 `TAIEX/MI_5MINS_HIST` |
 | 三大法人金額、個股外資與投信買賣超 | 證交所 `fund/BFI82U`、`fund/T86` |
 | 融資融券（含扣除 ETF） | 證交所 `marginTrading/MI_MARGN` |
 | 櫃買指數日線 | 櫃買中心開放資料 `tpex_index` |
-| 台指期行情、法人期貨留倉 | 期交所 `futDataDown`、`futContractsDateDown` |
-| 選擇權未平倉、法人留倉、P/C 比 | 期交所 `optDataDown`、`callsAndPutsDateDown`、`pcRatioDown` |
+| 台指期行情、法人留倉、P/C 比、選擇權未平倉 | 期交所開放資料 `openapi.taifex.com.tw` |
+| 台指期、法人留倉的歷史（最多兩年） | FinMind，免費方案限非商業用途，須標示來源 |
 
-分時走勢保留最近 5 個交易日起、選擇權未平倉分布保留最近 6 個交易日起，之後逐日累積。
+分時走勢與分 K 從最近 20 個交易日起逐日累積。
+期交所開放資料只提供最新交易日（P/C 比約 20 天），所以選擇權各履約價的未平倉從第一次執行那天開始累積。
 抓取失敗的項目會記在 `site/data/status.json`。
 
 ## 在自己的電腦上執行

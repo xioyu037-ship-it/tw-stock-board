@@ -22,7 +22,8 @@ const getJSON = async url => {
 };
 const table = (head, rows, cls = '') => `<table class="${cls}"><thead><tr>${head.map((h, i) => `<th class="${cls && i === 1 ? 'nm' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td class="${cls && i === 1 ? 'nm' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 
-let site = null, cur = null, hist = null, stocks = [];
+let site = null, cur = null, hist = null, stocks = [], futRows = [];
+const SPANS = [[20, '1個月'], [60, '3個月'], [120, '6個月'], [245, '1年'], [490, '2年']], span = { tx: 60, fut: 60 };
 let tab = 'gain', q = '', kind = 'stock', limit = PAGE;
 const flowTab = { foreign: 'buy', trust: 'buy' };
 let fav = new Set();
@@ -42,7 +43,8 @@ function mount(id, draw) {
   ro.observe(el);
   charts.get(el)();
 }
-function empty(id) { const el = $(id); charts.delete(el); el.innerHTML = NONE; }
+function empty(id, text = NONE) { const el = $(id); charts.delete(el); el.classList.remove('k'); el.innerHTML = text; }
+const WAIT = '<p class="note">資料還不到兩天，走勢圖會在下次更新後出現。</p>';
 function scale(values, zero) {
   const v = values.filter(ok);
   let lo = Math.min(...v), hi = Math.max(...v);
@@ -66,9 +68,10 @@ function hover(svg, tip, L, step, n, x0, W, html) {
   };
   svg.onpointerleave = () => { tip.hidden = true; guide.setAttribute('d', ''); };
 }
-/* 折線（左右雙軸）與堆疊長條。series: {name, color, v, right, digits, unit} */
-function plot(id, dates, series, { bars = false, zero = false, legend = true, fill = false } = {}) {
-  if (dates.length < 2 || !series.some(s => s.v.some(ok))) return empty(id);
+/* 折線（左右雙軸）與堆疊長條。series: {name, color, v, right, digits, unit, area}；area 是墊在後面的面積圖 */
+function plot(id, dates, series, { bars = false, zero = false, legend = true, fill = false, lf = short, rf = short } = {}) {
+  const count = Math.max(0, ...series.map(s => s.v.filter(ok).length));
+  if (count < 2) return empty(id, count ? WAIT : NONE);
   mount(id, (svg, tip, W, H) => {
     const two = series.some(s => s.right), L = 48, R = two ? 48 : 12, T = 10, B = 22, n = dates.length;
     const band = (W - L - R) / n, X = i => L + band * (i + .5);
@@ -79,10 +82,10 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
     } else left = scale(series.filter(s => !s.right).flatMap(s => s.v), zero);
     const right = two && scale(series.filter(s => s.right).flatMap(s => s.v));
     const Y = (v, a) => T + (a.hi - v) / (a.hi - a.lo) * (H - T - B);
-    let s = left.ticks.map(t => `<path d="M${L},${Y(t, left)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t, left) + 4}" text-anchor="end">${short(t)}</text>`).join('');
-    if (right) s += right.ticks.map(t => `<text x="${W - R + 6}" y="${Y(t, right) + 4}">${short(t)}</text>`).join('');
+    let s = left.ticks.map(t => `<path d="M${L},${Y(t, left)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t, left) + 4}" text-anchor="end">${lf(t)}</text>`).join('');
+    if (right) s += right.ticks.map(t => `<text x="${W - R + 6}" y="${Y(t, right) + 4}">${rf(t)}</text>`).join('');
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 70)));
-    for (let i = n - 1; i >= 0; i -= every) s += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${md(dates[i])}</text>`;
+    for (let i = n - 1; i >= 0; i -= every) s += `<text x="${n > 130 ? Math.min(X(i), W - 26) : X(i)}" y="${H - 5}" text-anchor="middle">${n > 130 ? dates[i].slice(0, 7).replace('-', '/') : md(dates[i])}</text>`;
     if (bars) {
       const w = Math.min(16, band * .68);
       dates.forEach((_, i) => {
@@ -97,11 +100,12 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
       s += `<path d="M${L},${Y(0, left)}H${W - R}" stroke="var(--mute)"/>`;
     } else {
       if (left.lo < 0 && left.hi > 0) s += `<path d="M${L},${Y(0, left)}H${W - R}" stroke="var(--mute)" stroke-dasharray="4 3"/>`;
-      series.forEach(k => {
+      [...series.filter(k => k.area), ...series.filter(k => !k.area)].forEach(k => {
         const a = k.right ? right : left, pts = k.v.map((v, i) => ok(v) ? [X(i), Y(v, a)] : null).filter(Boolean);
+        if (!pts.length) return;
         const d = pts.map(p => p.map(z => z.toFixed(1)).join(',')).join('L');
-        if (fill) s += `<path d="M${pts[0][0]},${H - B}L${d}L${pts.at(-1)[0]},${H - B}Z" fill="${k.color}" opacity=".12"/>`;
-        s += `<path d="M${d}" fill="none" stroke="${k.color}" stroke-width="2" stroke-linejoin="round"/>`;
+        if (fill || k.area) s += `<path d="M${pts[0][0]},${H - B}L${d}L${pts.at(-1)[0]},${H - B}Z" fill="${k.color}" opacity=".12"/>`;
+        s += `<path d="M${d}" fill="none" stroke="${k.color}" stroke-width="${k.area ? 1.3 : 2}" stroke-linejoin="round"/>`;
       });
     }
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
@@ -240,7 +244,7 @@ function market(tr) {
   const last = upTo(site.otc || []).at(-1);
   $('otc').innerHTML = last && last[0] === cur.date ? headline(last[1], last[2]) : '';
 
-  const fut = cur.fut || {}, front = (fut.tx || []).slice().sort((a, b) => b[5] - a[5])[0], pc = fut.pc;
+  const fut = cur.fut || {}, hrow = futRows.find(r => r.date === cur.date), front = (fut.tx || []).slice().sort((a, b) => b[5] - a[5])[0] || hrow?.tx, pc = fut.pc;
   $('tiles').innerHTML = [
     ['上漲家數', `<span class="up">${f(b.up, 0)}</span>`, `漲停 ${b.upLimit}`],
     ['下跌家數', `<span class="down">${f(b.down, 0)}</span>`, `跌停 ${b.downLimit}`],
@@ -309,18 +313,33 @@ function rank() {
   $('more').textContent = `再顯示 50 檔（共 ${f(r.length, 0)} 檔）`;
 }
 
+const NAMES = [['foreign', '外資', 'teal'], ['trust', '投信', 'amber'], ['dealer', '自營商', 'pink']];
+function futChart(key) {
+  const rows = upTo(futRows).slice(-span[key]), d = rows.map(r => r.date);
+  $('s-' + key).innerHTML = SPANS.map(x => `<button data-s="${key}" data-n="${x[0]}" aria-pressed="${x[0] === span[key]}">${x[1]}</button>`).join('');
+  if (key === 'tx') plot('c-tx', d, [{ name: '主力月收盤', color: 'var(--blue)', v: rows.map(r => r.tx?.[1]) }], { fill: true, legend: false });
+  else plot('c-fut', d, NAMES.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: rows.map(r => r.inst?.[n[0]]), unit: ' 口' })));
+}
 function futures(tr) {
-  const x = cur.fut || {}, d = tr.map(r => r.date), prev = tr.at(-2) || {}, names = [['foreign', '外資', 'teal'], ['trust', '投信', 'amber'], ['dealer', '自營商', 'pink']];
-  if (x.tx?.length) {
-    const front = x.tx.slice().sort((a, b) => b[5] - a[5])[0], gap = front[1] - cur.taiex.close;
+  const d = tr.map(r => r.date), names = NAMES, past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
+  // 期交所有公布的日子用期交所資料；更早的日子用歷史資料，只有主力月份
+  const x = { ...row, ...(cur.fut || {}) }, tx = cur.fut?.tx || (row.tx ? [[row.tx[0], row.tx[1], row.tx[2], row.tx[3], null, row.tx[4]]] : []);
+  if (tx.length) {
+    const front = tx.slice().sort((a, b) => b[5] - a[5])[0], gap = front[1] - cur.taiex.close;
     $('tx').innerHTML = `<span class="big ${cl(front[2])}">${f(front[1], 0)}</span><span class="${cl(front[2])}">${tri(front[2])} ${f(Math.abs(front[2]), 0)}</span><span class="r">${gap >= 0 ? '正價差' : '逆價差'} ${f(Math.abs(gap), 0)} 點</span>`;
-    $('t-tx').innerHTML = table(['月份', '收盤', '漲跌', '成交量', '未平倉'], x.tx.slice(0, 3).map(r => [esc(r[0]), f(r[1], 0), col(r[2]), f(r[3], 0), f(r[5], 0)]));
+    $('t-tx').innerHTML = table(['月份', '收盤', '漲跌', '成交量', '未平倉'], tx.slice(0, 3).map(r => [esc(r[0]), f(r[1], 0), col(r[2]), f(r[3], 0), f(r[5], 0)]));
   } else { $('tx').innerHTML = ''; $('t-tx').innerHTML = ''; }
-  plot('c-tx', d, [{ name: '主力月收盤', color: 'var(--blue)', v: tr.map(r => r.tx) }], { fill: true, legend: false });
-  plot('c-fut', d, names.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: tr.map(r => r.fut?.[n[0]]), unit: ' 口' })));
-  $('t-fut').innerHTML = x.inst ? table([md(cur.date), '淨口數', '增減'], names.map(n => [n[1], col(x.inst[n[0]]), col(diff(x.inst[n[0]], prev.fut?.[n[0]]))])) : '';
-  plot('c-pc', d, [{ name: '未平倉比', color: 'var(--blue)', v: tr.map(r => r.pc?.oi), digits: 1, unit: '%' }, { name: '成交量比', color: 'var(--amber)', v: tr.map(r => r.pc?.vol), digits: 1, unit: '%' }]);
-  $('t-pc').innerHTML = x.pc ? table([md(cur.date), '賣權', '買權', '比率'], [['未平倉', f(x.pc.putOI, 0), f(x.pc.callOI, 0), f(x.pc.oi, 1) + '%'], ['前一日', f(prev.pc?.putOI, 0), f(prev.pc?.callOI, 0), ok(prev.pc?.oi) ? f(prev.pc.oi, 1) + '%' : '—']]) : '';
+  futChart('tx'); futChart('fut');
+  $('t-fut').innerHTML = x.inst ? table([md(cur.date), '淨口數', '增減'], names.map(n => [n[1], col(x.inst[n[0]]), col(diff(x.inst[n[0]], prev.inst?.[n[0]]))])) : '';
+  // 沒有台指期歷史時，背景改用加權指數
+  const fx = new Map(futRows.map(r => [r.date, r.tx?.[1]])), own = d.every(k => ok(fx.get(k))), close = new Map(site.market.map(m => [m[0], m[1]]));
+  plot('c-pc', d, [
+    { name: '成交量 P/C 比', color: 'var(--blue)', v: tr.map(r => r.pc?.vol), digits: 2, unit: '%' },
+    { name: '未平倉量 P/C 比', color: 'var(--up)', v: tr.map(r => r.pc?.oi), digits: 2, unit: '%' },
+    { name: own ? '台指期' : '加權指數', color: 'var(--mute)', right: true, area: true, v: d.map(k => own ? fx.get(k) : close.get(k)), digits: own ? 0 : 2 },
+  ], { zero: true, lf: v => f(v, 0) + '%', rf: v => f(v / 1000, 1) + 'k' });
+  const main = tx.slice().sort((a, b) => b[5] - a[5])[0];
+  $('t-pc').innerHTML = x.pc ? table(['成交量 P/C 比', '未平倉量 P/C 比', '台指期'], [[f(x.pc.vol), f(x.pc.oi), main ? f(main[1], 0) : '—']]) : '';
   $('t-opt').innerHTML = x.opt ? table([md(cur.date), '淨口數', '增減'], names.flatMap(n => [['call', '買權'], ['put', '賣權']].map(s => [n[1] + s[1], col(x.opt[n[0]]?.[s[0]]), col(diff(x.opt[n[0]]?.[s[0]], prev.opt?.[n[0]]?.[s[0]]))]))) : NONE;
 
   const months = Object.keys(cur.chain || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= cur.date).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $('exp'), keep = sel.value;
@@ -386,6 +405,10 @@ async function show(d) {
 /* ---------- 操作 ---------- */
 $('day').onchange = e => show(e.target.value);
 $('exp').onchange = chain;
+$('deriv').onclick = e => {
+  const { s, n } = e.target.dataset;
+  if (s) { span[s] = +n; futChart(s); $('s-' + s).querySelector(`[data-n="${n}"]`).focus({ preventScroll: true }); }
+};
 $('market').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -432,6 +455,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
     $('msg').textContent = location.protocol === 'file:' ? '請用本機伺服器開啟這個網頁，做法見 README。' : '還沒有資料。請先執行一次更新程式。';
     return;
   }
+  try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
   $('fa').textContent = `最後更新：${site.updated}。`;
   await show(site.days[0]);
