@@ -128,10 +128,13 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
 const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const NIGHT = 840;                  // 台指期夜盤 15:00-05:00 的分鐘數，後面接日盤 08:45-13:45
 const txMinute = i => i < NIGHT ? (900 + i) % 1440 : 525 + i - NIGHT;
-const TW_DAY = { marks: [10, 11, 12, 13].map(h => [(h - 9) * 60, h + ':00']), time: i => hm(540 + i), vol: v => `${f(v / 100, 1)} 億`, digits: 2 };
+const TW_DAY = { marks: [10, 11, 12, 13].map(h => [(h - 9) * 60, h + ':00']), time: i => hm(540 + i), vol: v => `${f(v / 100, 1)} 億`, digits: 2, cost: true };
 const TX_DAY = { marks: [[180, '18:00'], [360, '21:00'], [540, '00:00'], [720, '03:00'], [NIGHT, '08:45'], [NIGHT + 195, '12:00']], time: i => `${i < NIGHT ? '夜盤' : '日盤'} ${hm(txMinute(i))}`, vol: v => `${f(v, 0)} 口`, digits: 0, split: NIGHT };
 function intraday(id, d, prev, o = TW_DAY) {
   const first = d.index.findIndex(ok), p = d.index.map(v => ok(v) ? v : d.index[first]), vol = d.value;
+  // 日成本均線：從開盤累計，每分鐘指數以成交金額加權平均。第 0 筆是昨收，不列入
+  let paid = 0, amount = 0;
+  const cost = o.cost ? p.map((v, i) => { if (i && vol[i] > 0) { paid += v * vol[i]; amount += vol[i]; } return amount ? paid / amount : null; }) : [];
   mount(id, (svg, tip, W, H) => {
     const L = 52, R = 56, T = 10, B = 22, H1 = (H - B) * .72, V0 = H1 + 16, V1 = H - B, n = p.length, step = (W - L - R) / (n - 1), X = i => L + i * step;
     const a = scale([...p, prev]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
@@ -142,10 +145,12 @@ function intraday(id, d, prev, o = TW_DAY) {
     const line = p.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('L');
     s += `<path d="M${L},${H1}L${line}L${W - R},${H1}Z" fill="var(--blue)" opacity=".1"/><path d="M${line}" fill="none" stroke="var(--blue)" stroke-width="1.8" stroke-linejoin="round"/>`;
     s += `<path d="M${L},${Y(prev)}H${W - R}" stroke="var(--ink)" stroke-dasharray="6 4"/><path d="M${L},${V1}H${W - R}" stroke="var(--line)"/>`;
+    if (cost.some(ok)) s += `<path d="M${cost.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--pink)" stroke-width="1.8" stroke-linejoin="round"/>`;
     s += `<path d="${vol.map((v, i) => v > 0 ? `M${X(i).toFixed(1)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--amber)" stroke-width="${Math.max(1, step * .7)}"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, step, n, L, W, i => `${o.time(i)}<br>${o === TX_DAY ? '台指期' : '指數'} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）<br>成交 ${o.vol(vol[i])}`);
+    hover(svg, tip, L, step, n, L, W, i => `${o.time(i)}<br>${o === TX_DAY ? '台指期' : '指數'} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）${ok(cost[i]) ? `<br>日成本均線 ${f(cost[i], o.digits)}` : ''}<br>成交 ${o.vol(vol[i])}`);
   });
+  if (cost.some(ok)) $(id).insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>加權指數</span><span><span class="dot" style="background:var(--pink)"></span>日成本均線 ${f(cost.at(-1), o.digits)}</span></div>`);
 }
 
 /* ---------- K 線 ---------- */
