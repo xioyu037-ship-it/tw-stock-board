@@ -123,30 +123,37 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
   }
 }
 /* 加權指數分時：上方走勢、下方成交金額 */
-function intraday(id, d, prev) {
-  const p = d.index, vol = d.value;
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const NIGHT = 840;                  // 台指期夜盤 15:00-05:00 的分鐘數，後面接日盤 08:45-13:45
+const txMinute = i => i < NIGHT ? (900 + i) % 1440 : 525 + i - NIGHT;
+const TW_DAY = { marks: [10, 11, 12, 13].map(h => [(h - 9) * 60, h + ':00']), time: i => hm(540 + i), vol: v => `${f(v / 100, 1)} 億`, digits: 2 };
+const TX_DAY = { marks: [[180, '18:00'], [360, '21:00'], [540, '00:00'], [720, '03:00'], [NIGHT, '08:45'], [NIGHT + 195, '12:00']], time: i => `${i < NIGHT ? '夜盤' : '日盤'} ${hm(txMinute(i))}`, vol: v => `${f(v, 0)} 口`, digits: 0, split: NIGHT };
+function intraday(id, d, prev, o = TW_DAY) {
+  const first = d.index.findIndex(ok), p = d.index.map(v => ok(v) ? v : d.index[first]), vol = d.value;
   mount(id, (svg, tip, W, H) => {
     const L = 52, R = 56, T = 10, B = 22, H1 = (H - B) * .72, V0 = H1 + 16, V1 = H - B, n = p.length, step = (W - L - R) / (n - 1), X = i => L + i * step;
     const a = scale([...p, prev]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
     const vm = Math.max(...vol.slice(1, -1), 1), VY = v => V1 - Math.min(1, v / vm) * (V1 - V0);
     let s = a.ticks.map(t => { const c = t > prev ? 'var(--up)' : t < prev ? 'var(--down)' : 'var(--mute)'; return `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end" style="fill:${c}">${f(t, 0)}</text><text x="${W - R + 6}" y="${Y(t) + 4}" style="fill:${c}">${sg((t / prev - 1) * 100)}%</text>`; }).join('');
-    for (let h = 10; h <= 13; h++) s += `<path d="M${X((h - 9) * 60)},${T}V${V1}" stroke="var(--line)"/><text x="${X((h - 9) * 60)}" y="${H - 5}" text-anchor="middle">${h}:00</text>`;
+    let lastX = -99;
+    o.marks.forEach(([i, t]) => { s += `<path d="M${X(i)},${T}V${V1}" stroke="var(${i === o.split ? '--mute' : '--line'})"/>`; if (X(i) - lastX > 40) { s += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${t}</text>`; lastX = X(i); } });
     const line = p.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('L');
     s += `<path d="M${L},${H1}L${line}L${W - R},${H1}Z" fill="var(--blue)" opacity=".1"/><path d="M${line}" fill="none" stroke="var(--blue)" stroke-width="1.8" stroke-linejoin="round"/>`;
     s += `<path d="M${L},${Y(prev)}H${W - R}" stroke="var(--ink)" stroke-dasharray="6 4"/><path d="M${L},${V1}H${W - R}" stroke="var(--line)"/>`;
     s += `<path d="${vol.map((v, i) => v > 0 ? `M${X(i).toFixed(1)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--amber)" stroke-width="${Math.max(1, step * .7)}"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, step, n, L, W, i => `${String(9 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}<br>指數 ${f(p[i])}（${sg((p[i] / prev - 1) * 100)}%）<br>成交 ${f(vol[i] / 100, 1)} 億`);
+    hover(svg, tip, L, step, n, L, W, i => `${o.time(i)}<br>${o === TX_DAY ? '台指期' : '指數'} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）<br>成交 ${o.vol(vol[i])}`);
   });
 }
 
 /* ---------- K 線 ---------- */
 const PERIODS = { tw: [['line', '走勢'], ['5', '5分K'], ['15', '15分K'], ['30', '30分K'], ['60', '60分K'], ['D', '日K'], ['W', '週K'], ['M', '月K']],
   otc: [['line', '走勢'], ['D', '日K'], ['W', '週K'], ['M', '月K']] };
+PERIODS.txf = PERIODS.tw;
 const MA = [[5, 'var(--amber)'], [20, 'var(--blue)'], [60, 'var(--pink)']];
-const period = { tw: 'line', otc: 'line' }, view = { tw: {}, otc: {} };
+const period = { tw: 'line', otc: 'line', txf: 'line' }, view = { tw: {}, otc: {}, txf: {} };
 try { const p = JSON.parse(localStorage.getItem('period') || '{}'); for (const k in period) if (PERIODS[k].some(x => x[0] === p[k])) period[k] = p[k]; } catch { /* 無痕模式 */ }
-let kline = null;
+let kline = null, klineTx = null;
 
 // 合併多根 K 棒。b: {label, key, o, h, l, c, v}
 const merge = (bars, keyOf) => {
@@ -158,15 +165,21 @@ const merge = (bars, keyOf) => {
   });
   return out;
 };
-const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const monday = d => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - (x.getUTCDay() + 6) % 7); return x.toISOString().slice(0, 10); };
 function bars(key, p) {
+  if (key === 'txf' && /^\d+$/.test(p)) {
+    const n = +p, all = Object.entries(klineTx?.m5 || {}).filter(x => x[0] <= cur.date).sort((a, b) => a[0] < b[0] ? -1 : 1)
+      .flatMap(([d, k]) => k.map((b, i) => b && { d, i, from: txMinute(i * 5), to: txMinute(i * 5) + 5, o: b[0], h: b[1], l: b[2], c: b[3], v: b[4] }).filter(Boolean));
+    return merge(all, b => b.d + (b.i * 5 < NIGHT ? 'N' + Math.floor(b.i * 5 / n) : 'D' + Math.floor((b.i * 5 - NIGHT) / n)))
+      .map(b => ({ ...b, name: `${slash(b.d)} ${b.i * 5 < NIGHT ? '夜盤' : '日盤'} ${hm(b.from)}–${hm(b.to % 1440)}` }));
+  }
   if (/^\d+$/.test(p)) {
     const n = +p, all = Object.entries(kline?.m5 || {}).filter(x => x[0] <= cur.date).sort((a, b) => a[0] < b[0] ? -1 : 1)
       .flatMap(([d, k]) => k.map((b, i) => ({ d, i, from: 540 + i * 5, to: 545 + i * 5, o: b[0], h: b[1], l: b[2], c: b[3], v: b[4] / 100 })));
     return merge(all, b => b.d + Math.floor(b.i * 5 / n)).map(b => ({ ...b, name: `${slash(b.d)} ${hm(b.from)}–${hm(b.to)}` }));
   }
   const raw = key === 'tw' ? (kline?.day || []).map(r => ({ d: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: ok(r[5]) ? r[5] / E : null }))
+    : key === 'txf' ? (klineTx?.day || []).map(r => ({ d: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: r[5] }))
     : (site.otc || []).map(r => ({ d: r[0], o: r[3], h: r[4], l: r[5], c: r[1], v: null }));
   const day = raw.filter(b => b.d <= cur.date && [b.o, b.h, b.l, b.c].every(ok)).map(b => ({ ...b, to: b.d }));
   if (p === 'D') return day.map(b => ({ ...b, name: slash(b.d) }));
@@ -175,7 +188,7 @@ function bars(key, p) {
 function candles(key, all, p) {
   const id = 'c-' + key;
   if (all.length < 2) return empty(id);
-  const v = view[key], minute = /^\d+$/.test(p), hasVol = all.some(b => ok(b.v)), dg = 2;
+  const v = view[key], minute = /^\d+$/.test(p), hasVol = all.some(b => ok(b.v)), dg = key === 'txf' ? 0 : 2;
   const avg = MA.map(([n]) => { let s = 0; return all.map((b, i) => { s += b.c - (i >= n ? all[i - n].c : 0); return i >= n - 1 ? s / n : null; }); });
   mount(id, (svg, tip, W, H) => {
     const L = 52, R = 10, T = 8, B = 22, H1 = hasVol ? (H - B) * .76 : H - B, V0 = H1 + 12, V1 = H - B, inner = W - L - R;
@@ -188,7 +201,7 @@ function candles(key, all, p) {
     const marks = [], put = (i, t) => { const x = X(i); if (x < L + 16 || x > W - R - 16 || marks.some(m => Math.abs(m[0] - x) < 54)) return; marks.push([x, t]); };
     const last = i => s0 + i > 0 ? all[s0 + i - 1] : null;
     show.forEach((b, i) => { const q0 = last(i); if (!q0) return; if (minute ? q0.d !== b.d : q0.d.slice(0, 7) !== b.d.slice(0, 7)) put(i, minute ? md(b.d) : b.d.slice(0, 7).replace('-', '/')); });
-    if (minute) show.forEach((b, i) => { if (b.from % 60 === 0 && b.from > 540) put(i, hm(b.from)); });
+    if (minute) show.forEach((b, i) => { if (key === 'txf' ? b.from % 180 === 0 || b.from === 525 : b.from % 60 === 0 && b.from > 540) put(i, hm(b.from)); });
     if (!marks.length) show.forEach((b, i) => put(i, minute ? hm(b.from) : md(b.d)));
     s += marks.map(m => `<text x="${m[0]}" y="${H - 5}" text-anchor="middle">${m[1]}</text>`).join('');
     const vm = Math.max(...show.map(b => b.v || 0), 1e-9), w = Math.max(1, Math.min(18, band * .7));
@@ -205,7 +218,7 @@ function candles(key, all, p) {
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
     hover(svg, tip, L, band, n, X(0), W, i => {
       const b = show[i], q0 = last(i), g = q0 ? b.c - q0.c : null;
-      return `${b.name}<br>開 ${f(b.o, dg)}　高 ${f(b.h, dg)}<br>低 ${f(b.l, dg)}　收 ${f(b.c, dg)}` + (ok(g) ? `<br>漲跌 ${col(g, dg)}（${col(g / q0.c * 100, 2, '%')}）` : '') + (ok(b.v) ? `<br>成交 ${f(b.v, b.v < 100 ? 1 : 0)} 億` : '')
+      return `${b.name}<br>開 ${f(b.o, dg)}　高 ${f(b.h, dg)}<br>低 ${f(b.l, dg)}　收 ${f(b.c, dg)}` + (ok(g) ? `<br>漲跌 ${col(g, dg)}（${col(g / q0.c * 100, 2, '%')}）` : '') + (ok(b.v) ? (key === 'txf' ? `<br>成交 ${f(b.v, 0)} 口` : `<br>成交 ${f(b.v, b.v < 100 ? 1 : 0)} 億`) : '')
         + '<br>' + MA.map((m, k) => ok(avg[k][s0 + i]) ? `<span style="color:${m[1]}">MA${m[0]} ${f(avg[k][s0 + i], dg)}</span>` : '').filter(Boolean).join('<br>');
     });
     // 左右拖曳看更早的 K 線
@@ -222,17 +235,28 @@ function candles(key, all, p) {
   el.classList.add('k');
   el.insertAdjacentHTML('beforeend', `<div class="kbar">${MA.map(m => `<span style="color:${m[1]}">MA${m[0]}</span>`).join('')}<span class="mute">左右拖曳看更早</span><span class="r"><button class="sm" data-k="${key}" data-z="old" aria-label="往前">◀</button><button class="sm" data-k="${key}" data-z="new" aria-label="往後">▶</button><button class="sm" data-k="${key}" data-z="in" aria-label="放大 K 棒">＋</button><button class="sm" data-k="${key}" data-z="out" aria-label="縮小 K 棒">－</button></span></div>`);
 }
+// 當天台指期主力月份 [月份, 收盤, 漲跌, 日盤成交量, 未平倉]
+function txNow() {
+  const a = (cur.fut?.tx || []).slice().sort((x, y) => y[5] - x[5])[0];
+  return a ? [a[0], a[1], a[2], a[3], a[5]] : futRows.find(r => r.date === cur.date)?.tx;
+}
 async function drawIndex(key) {
   const p = period[key], id = 'c-' + key;
   $('p-' + key).innerHTML = PERIODS[key].map(x => `<button data-k="${key}" data-p="${x[0]}" aria-pressed="${x[0] === p}">${x[1]}</button>`).join('');
   if (p === 'line') {
     const t = cur.taiex;
     if (key === 'tw' && cur.intra) return intraday(id, cur.intra, t.close - t.chg);
-    const m = upTo(key === 'tw' ? site.market : site.otc || []).slice(-60);
+    const x = key === 'txf' && txNow();
+    if (x && cur.txk) return intraday(id, { index: cur.txk.line, value: cur.txk.vol }, x[1] - x[2], TX_DAY);
+    const m = key === 'txf' ? upTo(futRows).slice(-60).map(r => [r.date, r.tx?.[1]]) : upTo(key === 'tw' ? site.market : site.otc || []).slice(-60);
     return plot(id, m.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: m.map(r => r[1]), digits: 2 }], { fill: true, legend: false });
   }
   if (key === 'tw' && !kline) {
     try { kline = await getJSON('data/kline.json'); } catch { return empty(id); }
+    if (period[key] !== p) return;
+  }
+  if (key === 'txf' && !klineTx) {
+    try { klineTx = await getJSON('data/kline-tx.json'); } catch { return empty(id); }
     if (period[key] !== p) return;
   }
   candles(key, bars(key, p), p);
@@ -240,13 +264,15 @@ async function drawIndex(key) {
 
 /* ---------- 各區塊 ---------- */
 const upTo = rows => rows.filter(r => (r.date || r[0]) <= cur.date);
-const headline = (v, g, extra = '') => `<span class="big ${cl(g)}">${f(v)}</span><span class="${cl(g)}">${tri(g)} ${f(Math.abs(g))}　${sg(g / (v - g) * 100)}%</span>${extra}`;
+const headline = (v, g, extra = '', d = 2) => `<span class="big ${cl(g)}">${f(v, d)}</span><span class="${cl(g)}">${tri(g)} ${f(Math.abs(g), d)}　${sg(g / (v - g) * 100)}%</span>${extra}`;
 
 function market(tr) {
   const t = cur.taiex, b = cur.breadth, i = cur.inst, g = cur.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
-  view.tw.off = view.otc.off = 0;
-  drawIndex('tw'); drawIndex('otc');
+  view.tw.off = view.otc.off = view.txf.off = 0;
+  drawIndex('tw'); drawIndex('otc'); drawIndex('txf');
+  const x = txNow();
+  $('txf').innerHTML = x ? headline(x[1], x[2], `<span class="r">${esc(x[0])}</span>`, 0) : '';
   const last = upTo(site.otc || []).at(-1);
   $('otc').innerHTML = last && last[0] === cur.date ? headline(last[1], last[2]) : '';
 
@@ -491,7 +517,7 @@ $('market').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
   const { k, p, z, zoom } = b.dataset;
-  if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); c.classList.toggle('half', !on); b.textContent = on ? '縮小' : '放大'; return; }
+  if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); b.textContent = on ? '縮小' : '放大'; return; }
   if (p) {
     period[k] = p; view[k] = {};
     try { localStorage.setItem('period', JSON.stringify(period)); } catch { /* 無痕模式 */ }

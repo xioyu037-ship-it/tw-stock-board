@@ -49,6 +49,9 @@ SSL_CTX.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
 _last = 0.0
 
 
+NIGHT, DAY = 840, 300   # 台指期夜盤 15:00-05:00、日盤 08:45-13:45 各有幾分鐘
+
+
 class NoData(Exception):
     """證交所沒有這一天的資料（假日，或尚未公布）。"""
 
@@ -345,6 +348,134 @@ def fetch_large():
         picked = {"week": months.get("666666"), "month": months.get(near), "all": next((v for m, v in months.items() if m.startswith("9999")), None)}
         out[d] = {**{k: v for k, v in picked.items() if v}, "code": near, "codes": sorted(months)}
     return out
+
+
+def stream_objects(url):
+    """邊下載邊拆出 JSON 陣列裡的每個物件（bytes），不把整個檔案放進記憶體。"""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (tw-stock-board)"})
+    with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as resp:
+        rest = b""
+        while chunk := resp.read(1 << 20):
+            *parts, rest = (rest + chunk).split(b"}")
+            for p in parts:
+                yield p[p.find(b"{"):] + b"}"
+
+
+def tick_slot(hhmmss):
+    """成交時間換成全日盤的第幾分鐘：夜盤 0-839，日盤 840-1139。收盤那一刻算進最後一分鐘。"""
+    t = re.sub(r"\D", "", hhmmss)[:6].zfill(6)
+    m = int(t[:2]) * 60 + int(t[2:4])
+    if m >= 900 or m <= 300:
+        return min((m - 900) % 1440, NIGHT - 1)
+    if 525 <= m <= 825:
+        return NIGHT + min(m - 525, DAY - 1)
+    return None
+
+
+def fetch_ticks():
+    """最新交易日的台指期全日盤（夜盤＋日盤）：每分鐘走勢與 5 分 K。成交量單位是口。
+    來源是期交所開放資料「每日期貨每筆成交資料」，約 227 MB。"""
+    product = re.compile(rb'"ProductCode"\s*:\s*"TX\s*"')
+    months, trading_day = {}, ""
+    for raw in stream_objects(TAIFEX + "TimeAndSalesData"):
+        if not product.search(raw):
+            continue
+        x = json.loads(raw)
+        month, slot, price = text(x["ContractMonth(Week)"]), tick_slot(text(x["TimeOfTrades"])), num(x["TradePrice"])
+        if not re.fullmatch(r"\d{6}", month) or slot is None or price is None:
+            continue
+        if slot >= NIGHT:
+            trading_day = max(trading_day, iso(x["Date"]))  # 夜盤的日期是前一天，所以用日盤的日期
+        volume = (num(x["Volume(Buy+Sell)"]) or 0) / 2       # 原始數字買賣兩邊都算
+        bar = months.setdefault(month, {}).get(slot)
+        if bar:
+            bar[1], bar[2], bar[3], bar[4] = max(bar[1], price), min(bar[2], price), price, bar[4] + volume
+        else:
+            months[month][slot] = [price, price, price, price, volume]
+    if not trading_day:
+        raise NoData("日盤還沒有公布")
+    out = {}
+    for month, minutes in months.items():
+        line, vol, k5, last = [], [], [], None
+        for i in range(NIGHT + DAY):
+            bar = minutes.get(i)
+            last = bar[3] if bar else last
+            line.append(last)
+            vol.append(round(bar[4]) if bar else 0)
+        last = None
+        for i in range(0, NIGHT + DAY, 5):
+            v = [minutes[j] for j in range(i, i + 5) if j in minutes]
+            if v:
+                last = v[-1][3]
+                k5.append([v[0][0], max(b[1] for b in v), min(b[2] for b in v), last, round(sum(b[4] for b in v))])
+            else:
+                k5.append([last] * 4 + [0] if last is not None else None)
+        out[month] = {"month": month, "line": line, "vol": vol, "k5": k5}
+    return trading_day, out
+
+
+def update_ticks(files):
+    """最新交易日還沒有全日盤走勢時才下載，因為檔案很大。"""
+    if not files or load(files[-1], {}).get("txk"):
+        return
+    found = attempt("台指期全日盤", fetch_ticks)
+    if not found:
+        return
+    d, months = found
+    path = DAYS / f"{d}.json"
+    day = load(path, None)
+    if day is None or day.get("txk"):
+        log(f"  期交所目前提供的是 {d}")
+        return
+    rows = (day.get("fut") or {}).get("tx") or []
+    main = max(rows, key=lambda r: r[5] or 0)[0] if rows else None  # 未平倉最多的月份，跟其他地方一致
+    if main not in months:
+        main = max(months, key=lambda m: sum(months[m]["vol"]))
+    day["txk"] = months[main]
+    save(path, day)
+    log(f"  已更新 {d}，{main} 共 {sum(months[main]['vol'])} 口")
+
+
+def fetch_tx_daily(start, end):
+    """台指期全日盤日 K（夜盤＋日盤，主力月份）：[日期, 開, 高, 低, 收, 成交量]"""
+    days = {}
+    for r in finmind("TaiwanFuturesDaily", "TX", start, end):
+        if re.fullmatch(r"\d{6}", str(r["contract_date"])) and r["close"]:
+            days.setdefault(r["date"], {}).setdefault(str(r["contract_date"]), {})[r["trading_session"]] = r
+    out = {}
+    for d, months in days.items():
+        ready = {m: v for m, v in months.items() if "position" in v}
+        if not ready:
+            continue
+        v = max(ready.values(), key=lambda x: x["position"]["open_interest"])
+        parts = [v[k] for k in ("after_market", "position") if k in v]
+        out[d] = [d, parts[0]["open"], max(p["max"] for p in parts), min(p["min"] for p in parts),
+                  parts[-1]["close"], sum(p["volume"] for p in parts)]
+    return out
+
+
+def update_tx_kline(files, today):
+    old = load(DATA / "kline-tx.json", {})
+    daily = {r[0]: r for r in old.get("day", [])}
+    start = date.fromisoformat(max(daily)) - timedelta(days=10) if old.get("complete") else today - timedelta(days=730)
+    ok = True
+    while start <= today:
+        end = min(start + timedelta(days=364), today)
+        found = attempt(f"台指期日 K {start}", fetch_tx_daily, start.isoformat(), end.isoformat())
+        ok = ok and found is not None
+        daily.update(found or {})
+        start = end + timedelta(days=1)
+    minute = {}
+    for f in files[-KLINE_MINUTE_DAYS:]:
+        x = load(f, {})
+        if x.get("txk"):
+            minute[x["date"]] = x["txk"]["k5"]
+            bars = [b for b in x["txk"]["k5"] if b]
+            if x["date"] not in daily:  # 日資料還沒公布時，先用分 K 合成
+                daily[x["date"]] = [x["date"], bars[0][0], max(b[1] for b in bars), min(b[2] for b in bars),
+                                    bars[-1][3], sum(b[4] for b in bars)]
+    save(DATA / "kline-tx.json", {"complete": bool(old.get("complete") or (ok and daily)),
+                                  "day": [daily[d] for d in sorted(daily)], "m5": minute})
 
 
 def fetch_pc():
@@ -662,6 +793,9 @@ def main():
     if not files:
         sys.exit("沒有抓到任何交易日的資料")
     trend = summarize(files, sorted(market))
+    log("台指期全日盤")
+    update_ticks(files)
+    update_tx_kline(files, today)
     log("期貨歷史")
     update_futures_history(files, today)
     log("K 線")
