@@ -6,6 +6,8 @@
   python update.py --days 60   補齊最近 60 個交易日
 """
 import argparse
+import csv
+import io
 import json
 import re
 import ssl
@@ -14,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -23,6 +26,7 @@ FINMIND = "https://api.finmindtrade.com/api/v4/data"  # 期貨歷史資料，免
 TPEX = "https://www.tpex.org.tw/openapi/v1/"      # 櫃買中心開放資料
 DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
+THEMES = Path(__file__).resolve().parent / "themes.txt"   # 題材名單，可以自己修改
 TPE = timezone(timedelta(hours=8))
 PAUSE = 4            # 每次請求間隔秒數，太快會被暫時封鎖
 KEEP_DAYS = 250      # 保留幾個交易日的完整檔案
@@ -372,21 +376,38 @@ def tick_slot(hhmmss):
     return None
 
 
-def fetch_ticks():
-    """最新交易日的台指期全日盤（夜盤＋日盤）：每分鐘走勢與 5 分 K。成交量單位是口。
-    來源是期交所開放資料「每日期貨每筆成交資料」，約 227 MB。"""
+def openapi_ticks():
+    """最新交易日的台指期逐筆成交。來源是期交所開放資料「每日期貨每筆成交資料」，約 227 MB。"""
     product = re.compile(rb'"ProductCode"\s*:\s*"TX\s*"')
-    months, trading_day = {}, ""
     for raw in stream_objects(TAIFEX + "TimeAndSalesData"):
-        if not product.search(raw):
-            continue
-        x = json.loads(raw)
-        month, slot, price = text(x["ContractMonth(Week)"]), tick_slot(text(x["TimeOfTrades"])), num(x["TradePrice"])
+        if product.search(raw):
+            x = json.loads(raw)
+            yield x["Date"], x["ContractMonth(Week)"], x["TimeOfTrades"], x["TradePrice"], x["Volume(Buy+Sell)"]
+
+
+def zip_ticks(path):
+    """自己從期交所網站下載的每筆成交 CSV 壓縮檔（Daily_2026_12_24.zip）"""
+    with zipfile.ZipFile(path) as z, z.open(z.namelist()[0]) as f:
+        rows = csv.reader(io.TextIOWrapper(f, encoding="cp950", errors="replace"))
+        head = [h.strip() for h in next(rows)]
+        if "成交價格" not in head:
+            raise RuntimeError(f"{path.name} 不是 CSV 格式，請下載 CSV 那一欄的檔案")
+        c = [head.index(k) for k in ("成交日期", "商品代號", "到期月份(週別)", "成交時間", "成交價格", "成交數量(B+S)")]
+        for r in rows:
+            if len(r) > max(c) and r[c[1]].strip() == "TX":
+                yield r[c[0]], r[c[2]], r[c[3]], r[c[4]], r[c[5]]
+
+
+def build_ticks(rows):
+    """逐筆成交整理成全日盤（夜盤＋日盤）的每分鐘走勢與 5 分 K。成交量單位是口。"""
+    months, trading_day = {}, ""
+    for day, month, when, price, volume in rows:
+        month, slot, price = text(month), tick_slot(text(when)), num(price)
         if not re.fullmatch(r"\d{6}", month) or slot is None or price is None:
             continue
         if slot >= NIGHT:
-            trading_day = max(trading_day, iso(x["Date"]))  # 夜盤的日期是前一天，所以用日盤的日期
-        volume = (num(x["Volume(Buy+Sell)"]) or 0) / 2       # 原始數字買賣兩邊都算
+            trading_day = max(trading_day, iso(day))  # 夜盤的日期是前一天，所以用日盤的日期
+        volume = (num(volume) or 0) / 2               # 原始數字買賣兩邊都算
         bar = months.setdefault(month, {}).get(slot)
         if bar:
             bar[1], bar[2], bar[3], bar[4] = max(bar[1], price), min(bar[2], price), price, bar[4] + volume
@@ -414,26 +435,38 @@ def fetch_ticks():
     return trading_day, out
 
 
-def update_ticks(files):
-    """最新交易日還沒有全日盤走勢時才下載，因為檔案很大。"""
-    if not files or load(files[-1], {}).get("txk"):
-        return
-    found = attempt("台指期全日盤", fetch_ticks)
-    if not found:
-        return
+def save_ticks(found):
+    """把整理好的走勢存進那一天的檔案"""
     d, months = found
     path = DAYS / f"{d}.json"
     day = load(path, None)
     if day is None or day.get("txk"):
-        log(f"  期交所目前提供的是 {d}")
+        log(f"  {d} " + ("沒有收錄，略過" if day is None else "已經有了"))
         return
     rows = (day.get("fut") or {}).get("tx") or []
-    main = max(rows, key=lambda r: r[5] or 0)[0] if rows else None  # 未平倉最多的月份，跟其他地方一致
+    known = next((r["tx"][0] for r in load(DATA / "futures.json", {}).get("rows", []) if r["date"] == d), None)
+    main = max(rows, key=lambda r: r[5] or 0)[0] if rows else known  # 未平倉最多的月份，跟其他地方一致
     if main not in months:
         main = max(months, key=lambda m: sum(months[m]["vol"]))
     day["txk"] = months[main]
     save(path, day)
     log(f"  已更新 {d}，{main} 共 {sum(months[main]['vol'])} 口")
+
+
+def update_ticks(files):
+    # 手動下載的檔案：放在 repository 最上層或 import 資料夾，檔名是 Daily_2026_12_24.zip
+    root = Path(__file__).resolve().parent
+    for z in sorted([*root.glob("Daily_*.zip"), *root.glob("import/Daily_*.zip")]):
+        d = "-".join(re.findall(r"\d+", z.stem)[:3])
+        if not load(DAYS / f"{d}.json", {}).get("txk"):
+            found = attempt(f"匯入 {z.name}", lambda p: build_ticks(zip_ticks(p)), z)
+            if found:
+                save_ticks(found)
+    # 最新交易日還沒有走勢時才下載，因為檔案很大
+    if files and not load(files[-1], {}).get("txk"):
+        found = attempt("台指期全日盤", lambda: build_ticks(openapi_ticks()))
+        if found:
+            save_ticks(found)
 
 
 def fetch_tx_daily(start, end):
@@ -721,6 +754,47 @@ def update_futures_history(files, today):
                                  "rows": [rows[d] for d in keep]})
 
 
+def read_themes():
+    """讀取 themes.txt，每行是「名稱: 代號 代號 …」。"""
+    out = []
+    for line in THEMES.read_text(encoding="utf-8-sig").splitlines():
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        name, sep, codes = line.replace("：", ":").partition(":")
+        codes = list(dict.fromkeys(re.findall(r"[0-9A-Z]{4,6}", codes.upper())))
+        if not sep or not name.strip() or not codes:
+            raise ValueError(f"看不懂這一行：{line}")
+        out.append({"name": name.strip(), "codes": codes})
+    if not out:
+        raise ValueError("themes.txt 沒有任何題材")
+    return out
+
+
+def build_themes(recent):
+    """題材股每天的外資與投信買賣超金額（萬元，以股數乘收盤價估算）和成交金額（萬元）。"""
+    themes = read_themes()
+    codes = {c for t in themes for c in t["codes"]}
+    rows = {c: [[None] * len(recent) for _ in range(3)] for c in codes}
+    for i, day in enumerate(recent):
+        flow = day.get("flow")
+        for s in day["stocks"]:
+            if s[0] not in codes:
+                continue
+            close, r = s[7], rows[s[0]]
+            r[2][i] = round((s[3] or 0) / 1e4)
+            if flow:
+                for j, n in enumerate(flow.get(s[0], [0, 0])):  # 不在名單上代表當天沒有買賣
+                    r[j][i] = round((n or 0) * (close or 0) / 1e4)
+    missing = sorted(c for c in codes if all(v is None for v in rows[c][2]))
+    if missing:
+        log("題材名單裡查不到行情的代號：" + "、".join(missing))
+    save(DATA / "themes.json", {"dates": [x["date"] for x in recent],
+                                "market": [round(x["taiex"]["value"] / 1e4) for x in recent],
+                                "themes": themes, "missing": missing,
+                                "stocks": {c: rows[c] for c in sorted(codes) if c not in missing}})
+
+
 def summarize(files, trading):
     """由每日檔案整理出 10 日累計買賣超、個股收盤走勢與各項趨勢。"""
     days = [load(f, {}) for f in files]
@@ -744,6 +818,7 @@ def summarize(files, trading):
         for s in day["stocks"]:
             closes.setdefault(s[0], [None] * len(recent))[i] = s[7]
     save(DATA / "history.json", {"dates": [x["date"] for x in recent], "close": closes})
+    attempt("題材資金流向", build_themes, recent)
 
     trend = []
     for x in recent:

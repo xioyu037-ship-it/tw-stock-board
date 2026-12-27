@@ -59,8 +59,14 @@ button{cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offse
 #rows td{padding-block:4px}td.g,th.g{text-align:center;width:132px}td.g svg{display:block;margin:auto}td.g a{display:inline-block;padding:7px 10px;color:var(--blue);text-decoration:none}td.g a:hover{text-decoration:underline}
 .st{border:0;background:none;padding:0;min-height:36px;width:28px;font-size:18px;color:var(--mute);vertical-align:middle}.st[aria-pressed=true]{color:var(--amber)}
 .lim{padding:1px 5px;border-radius:3px;color:var(--card)}.lim.up{background:var(--up);color:var(--card)}.lim.down{background:var(--down);color:var(--card)}
-.sec{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
-.sec div{border-radius:4px;padding:9px 6px;text-align:center;font-size:14px;border:1px solid var(--line)}.sec b{display:block;font-size:17px;font-weight:500}
+#th-stocks{font-size:14px}#th-stocks :is(th,td){padding-inline:4px}#th-stocks .link small{margin-left:3px;font-size:11px}
+.th{display:grid;grid-template-columns:112px minmax(0,1fr) 64px 74px 62px 92px;align-items:center;gap:8px;width:100%;text-align:right;font-size:14px}
+div.th{font-size:13px;padding:6px 8px;background:var(--head)}.th span:first-child{text-align:left}div.th span:nth-child(2){text-align:center}
+button.th{border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:0 8px;min-height:38px}#th-list button:last-child{border-bottom:0}
+button.th:hover{background:var(--head)}button.th[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 13%,var(--card));font-weight:700}
+.fl{position:relative;height:38px}.fl::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--mute)}
+.fl i{position:absolute;top:10px;height:18px}.fl em{position:absolute;top:0;line-height:38px;font-style:normal;font-weight:400;font-size:13px}
+.th small{color:var(--mute);font-weight:400;font-size:12px;margin-left:4px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar .tabs{border:0;margin:0}
 #q{flex:1 1 180px;max-width:280px;font-size:16px}
 .note{font-size:13px;color:var(--mute);margin:8px 0 0}
@@ -81,15 +87,15 @@ dialog::backdrop{background:#0008}
 .ohlc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.ohlc div{border:1px solid var(--line);border-radius:4px;padding:6px 8px}.ohlc dt{font-size:12px;color:var(--mute)}.ohlc dd{margin:0;font-size:16px}
 footer{padding:22px 0 36px;font-size:13px;color:var(--mute)}footer a{color:inherit}footer p{margin:4px 0}
 #msg{margin:14px 0 0;color:var(--mute)}
-@media(max-width:1000px){.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.sec{grid-template-columns:repeat(6,minmax(0,1fr))}}
-@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.sec{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.sec div{font-size:12px;padding:7px 2px}.sec b{font-size:15px}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1000px){#th-card{grid-column:1/-1}.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}.th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),.xs{display:none}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
 header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:space-between}nav{order:3;flex:1 0 100%}html{scroll-padding-top:104px}.scroll .name{position:sticky;left:0;background:var(--card);max-width:42vw}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header><div class="w"><b>看板</b>
-<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#deriv">期貨選擇權</a><a href="#sector">類股</a><a href="#rank">個股排行</a></nav>
+<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#deriv">期貨選擇權</a><a href="#theme">題材</a><a href="#rank">個股排行</a></nav>
 <select id="day" aria-label="選擇交易日"></select></div></header>
 <main class="w">
 <p id="msg" role="status">正在讀取資料…</p>
@@ -131,7 +137,10 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="card half"><h3 id="h-l10"></h3><div class="ch" id="c-l10"></div></div>
 </div></section>
 
-<section id="sector"><h2>類股</h2><div class="card"><div class="sec" id="sec"></div></div></section>
+<section id="theme"><h2>題材資金流向</h2><div class="grid">
+<div class="card wide"><div class="bar"><div class="tabs" id="th-n" role="group" aria-label="期間"></div><div class="tabs" id="th-w" role="group" aria-label="法人"></div></div><div class="th mute" aria-hidden="true"><span>題材</span><span>買賣超（億）</span><span id="th-prev">前日</span><span id="th-gap">較前日</span><span>漲跌</span><span>成交比重</span></div><div id="th-list"></div><p class="note" id="th-note"></p></div>
+<div class="card" id="th-card"><div class="top"><h3 id="th-h"></h3><span class="mute" id="th-u"></span></div><div class="scroll" id="th-stocks"></div></div>
+</div></section>
 
 <section id="rank"><h2>個股排行</h2><div class="card">
 <div class="bar"><div class="tabs" id="tabs"></div><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"></div>

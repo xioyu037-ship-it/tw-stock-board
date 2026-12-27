@@ -19,6 +19,7 @@
 
 | 檔案 | 用途 |
 |---|---|
+| `themes.txt` | 題材名單，可以自己增減題材和股票 |
 | `update.py` | 抓資料的程式，只用 Python 內建套件 |
 | `.github/workflows/update.yml` | 定時執行與發布網站 |
 | `site/index.html`、`site/app.js` | 網頁 |
@@ -28,7 +29,7 @@
 
 | 內容 | 來源 |
 |---|---|
-| 個股行情、指數、類股、漲跌家數 | 證交所 `afterTrading/MI_INDEX` |
+| 個股行情、指數、漲跌家數 | 證交所 `afterTrading/MI_INDEX` |
 | 加權指數分時走勢、每分鐘成交金額 | 證交所 `TAIEX/MI_5MINS_INDEX`、`afterTrading/MI_5MINS` |
 | 大盤歷史走勢 | 證交所 `afterTrading/FMTQIK` |
 | 加權指數日 K（週 K、月 K 由此合併；分 K 由 5 秒指數計算） | 證交所 `TAIEX/MI_5MINS_HIST` |
@@ -57,6 +58,9 @@ python -m http.server 8000 --directory site
 
 ## 常見問題
 
+- **想改題材或股票**：在 GitHub 打開 `themes.txt`，按右上角的鉛筆圖示修改，按 **Commit changes** 儲存，再執行一次更新。
+- **題材的金額怎麼算**：外資與投信的買賣超股數乘上當日收盤價，是估算值。不含自營商。
+- **想補之前的台指期當日走勢**：用瀏覽器到期交所「前 30 個交易日期貨每筆成交資料」，下載 CSV 欄的檔案（例如 `Daily_2026_12_24.zip`），不要解壓縮，直接上傳到 repository 最上層，再執行一次更新。匯入完成後可以刪除。
 - **執行失敗**：到 Actions 點開那次執行看紀錄。抓取失敗的項目，下次執行會自動補。
 - **每次都連線失敗**：證交所可能擋住了 GitHub 的主機。改在自己的電腦上執行 `update.py`，再把 `site/data` 上傳。
 - **想補更多歷史**：執行 `python update.py --days 60`。請保留程式裡的請求間隔，太快會被證交所暫時封鎖。

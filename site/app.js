@@ -331,9 +331,49 @@ function margins(tr) {
   $('t-mx').innerHTML = x ? table(head, [rows('融資（張）', x.finLots, x.finLotsPrev, 0), rows('融券（張）', x.shortLots, x.shortLotsPrev, 0), ['券資比', f(x.shortLots / x.finLots * 100) + '%', col((x.shortLots / x.finLots - x.shortLotsPrev / x.finLotsPrev) * 100, 2, '%'), '']]) : '';
 }
 
-function sectors() {
-  const s = cur.sectors.slice().sort((a, b) => b[1] - a[1]);
-  $('sec').innerHTML = s.map(r => `<div style="background:color-mix(in srgb,var(--${r[1] < 0 ? 'down' : 'up'}) ${Math.min(42, Math.abs(r[1]) * 9).toFixed(0)}%,var(--card))">${esc(r[0])}<b>${sg(r[1])}%</b></div>`).join('');
+/* ---------- 題材資金流向 ---------- */
+const TH_N = [[1, '當日'], [3, '近 3 日'], [5, '近 5 日'], [10, '近 10 日']], TH_W = [['all', '外資＋投信'], ['0', '外資'], ['1', '投信']];
+let themeData = null, thN = 1, thW = 'all', thPick = null;
+function themes() {
+  const btn = (list, key, on) => list.map(x => `<button data-${key}="${x[0]}" aria-pressed="${x[0] === on}">${x[1]}</button>`).join('');
+  $('th-n').innerHTML = btn(TH_N, 'n', thN); $('th-w').innerHTML = btn(TH_W, 'who', thW);
+  const T = themeData, at = T ? T.dates.indexOf(cur.date) : -1;
+  $('th-h').textContent = $('th-u').textContent = $('th-note').textContent = $('th-stocks').innerHTML = '';
+  if (at < 0) { $('th-list').innerHTML = T ? '<p class="note">這一天沒有題材資料，請選較近的日期。</p>' : NONE; return; }
+  const by = new Map(stocks.map(s => [s.code, s])), who = thW === 'all' ? [0, 1] : [+thW];
+  // 期間內任何一天缺資料就不顯示，避免金額少算
+  const net = (code, end = at) => {
+    if (end + 1 < thN) return null;
+    let sum = 0;
+    for (let i = end + 1 - thN; i <= end; i++) for (const j of who) {
+      const v = T.stocks[code]?.[j][i];
+      if (ok(v)) sum += v; else if (ok(T.stocks[code]?.[2][i])) return null;
+    }
+    return sum / 1e4;
+  };
+  const total = a => a.length && a.every(ok) ? a.reduce((x, y) => x + y, 0) : null, was = at - thN, before = thN === 1 ? '前日' : `前 ${thN} 日`;
+  const share = (codes, i) => i < 0 ? null : codes.reduce((a, c) => a + (T.stocks[c]?.[2][i] || 0), 0) / T.market[i] * 100;
+  const list = T.themes.map(t => {
+    const codes = t.codes.filter(c => T.stocks[c]), sum = total(codes.map(c => net(c))), prev = total(codes.map(c => net(c, was))), up = codes.map(c => by.get(c)?.p).filter(ok);
+    const old = at >= 5 ? [1, 2, 3, 4, 5].reduce((a, k) => a + share(codes, at - k), 0) / 5 : null, now = share(codes, at);
+    return { name: t.name, codes, net: sum, prev, gap: diff(sum, prev), p: up.length ? up.reduce((a, b) => a + b, 0) / up.length : null, share: now, more: ok(old) ? Math.round((now - old) * 10) / 10 || 0 : null };
+  }).filter(t => t.codes.length).sort((a, b) => (b.net ?? -1e9) - (a.net ?? -1e9));
+  if (!list.length) { $('th-list').innerHTML = NONE; return; }
+  if (!list.some(t => t.name === thPick)) thPick = list[0].name;
+  const most = Math.max(...list.map(t => Math.abs(t.net || 0)), 1e-9);
+  const bar = v => {
+    if (!ok(v)) return `<span class="fl"><em style="left:54%">${at + 1 < thN ? '天數不足' : '尚未公布'}</em></span>`;
+    const side = v < 0 ? 'right' : 'left', w = `(50% - 60px)*${(Math.abs(v) / most).toFixed(4)}`;
+    return `<span class="fl"><i style="${side}:50%;width:calc(${w});background:var(--${v < 0 ? 'down' : 'up'})"></i><em class="${cl(v)}" style="${side}:calc(50% + ${w} + 5px)">${sg(v, 1)}</em></span>`;
+  };
+  $('th-list').innerHTML = list.map(t => `<button class="th" data-th="${esc(t.name)}" aria-pressed="${t.name === thPick}"><span>${esc(t.name)}</span>${bar(t.net)}<span>${col(t.prev, 1)}</span><span>${col(t.gap, 1)}</span><span>${col(t.p, 2, '%')}</span><span>${f(t.share, 1)}%<small>${sg(t.more, 1)}</small></span></button>`).join('');
+  const label = TH_N.find(x => x[0] === thN)[1];
+  $('th-note').innerHTML = `金額 = 買賣超股數 × 當日收盤價，為估算值，不含自營商。${thN === 1 ? '較前日 = 當日買賣超 − 前一個交易日買賣超' : `較${before} = ${label}買賣超 − 再往前 ${thN} 個交易日的買賣超`}，正數代表資金轉強。<span class="xs">漲跌為當日成分股平均。成交比重為當日占大盤成交值，小字是與前 5 日平均的差距。</span>同一檔股票可能屬於多個題材，金額不能相加。`;
+  $('th-prev').textContent = before; $('th-gap').textContent = '較' + before;
+  const pick = list.find(t => t.name === thPick);
+  $('th-h').textContent = pick.name; $('th-u').textContent = `億元，${label}，${TH_W.find(x => x[0] === thW)[1]}`;
+  const rows = pick.codes.map(c => ({ c, s: by.get(c), net: net(c), gap: diff(net(c), net(c, was)) })).filter(r => r.s).sort((a, b) => (b.net ?? -1e9) - (a.net ?? -1e9));
+  $('th-stocks').innerHTML = table(['股票', '收盤', '漲跌幅', '買賣超', '較' + before], rows.map(r => [`<button class="link" data-c="${esc(r.c)}">${esc(r.s.name)}<small>${esc(r.c)}</small></button>`, f(r.s.c), col(r.s.p, 2, '%'), col(r.net, 1), col(r.gap, 1)]));
 }
 
 function toStock(r) {
@@ -493,7 +533,7 @@ function chain() {
 function render() {
   stocks = cur.stocks.map(toStock);
   const tr = upTo(site.trend || []).slice(-TREND);
-  market(tr); institutions(tr); margins(tr); sectors(); rank(); futures(tr);
+  market(tr); institutions(tr); margins(tr); themes(); rank(); futures(tr);
 }
 
 async function openStock(code) {
@@ -558,6 +598,17 @@ $('inst').onclick = e => {
   if (b?.dataset.c) return openStock(b.dataset.c);
   if (b?.dataset.w) { const { w, t } = b.dataset; flowTab[w] = t; flows(w, w === 'foreign' ? 0 : 1); $('b-' + w).querySelector(`[data-t=${t}]`).focus(); }
 };
+$('theme').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const { n, who, th, c } = b.dataset;
+  if (c) return openStock(c);
+  if (n) thN = +n;
+  if (who) thW = who;
+  if (th) thPick = th;
+  themes();
+  [...$('theme').querySelectorAll('button')].find(x => n ? x.dataset.n === n : who ? x.dataset.who === who : x.dataset.th === th)?.focus({ preventScroll: true });
+};
 $('rows').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -578,6 +629,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
     return;
   }
   try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { themeData = await getJSON('data/themes.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
   $('fa').textContent = `最後更新：${site.updated}。`;
   await show(site.days[0]);
