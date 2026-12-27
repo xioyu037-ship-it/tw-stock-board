@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>台股收盤看板</title>
+<meta name="description" content="台股每日收盤資訊：大盤、類股、個股排行、三大法人、融資融券與除權息，資料取自臺灣證券交易所。">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Sofia+Sans+Condensed:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#16110f,#f6efec);--mute:light-dark(#655c58,#b3a6a0);--line:light-dark(#e4dedb,#372d29);--soft:light-dark(#f5f1ef,#1f1815);--up:light-dark(#d32f0f,#ff6a45);--down:light-dark(#087a4d,#3fcb8c);--onfill:light-dark(#fff,#120d0b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.w{max-width:1240px;margin:auto;padding-inline:clamp(16px,3vw,32px)}
+.n{font-family:"Sofia Sans Condensed","Noto Sans TC",sans-serif;font-variant-numeric:tabular-nums;font-weight:600}
+.up{color:var(--up)}.down{color:var(--down)}.mute{color:var(--mute)}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;font-weight:900;margin:0 0 6px}
+h3{font-size:17px;margin:0 0 8px}
+section{padding-block:44px}
+.sub{color:var(--mute);margin:0 0 20px;font-size:15px;max-width:68ch}
+button,select,input{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:0 14px}
+button{cursor:pointer}:focus-visible{outline:3px solid var(--up);outline-offset:2px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{font-size:14px;font-weight:500;color:var(--mute);text-align:right;padding:8px 10px;border-bottom:2px solid var(--ink);white-space:nowrap}
+td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td.n{font-size:19px}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+@media(max-width:600px){section{padding-block:32px}td,th{padding-inline:7px}td.n{font-size:17px}.scroll .name{position:sticky;left:0;background:var(--bg);width:36vw}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+header .w{display:flex;align-items:center;gap:20px;height:56px}
+header b{font-weight:900;font-size:19px;white-space:nowrap}
+nav{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none}
+nav a{flex:none;color:inherit;text-decoration:none;padding:10px;font-size:15px}
+nav a:hover{color:var(--up)}
+#day{flex:none;padding:0 8px}
+@media(max-width:600px){header .w{gap:8px;flex-wrap:wrap;height:auto;padding-block:6px 0;justify-content:space-between}nav{order:3;flex:1 0 100%;margin-inline:-10px}html{scroll-padding-top:110px}}
+</style>
+<header><div class="w"><b>台股收盤看板</b>
+<nav aria-label="區塊"><a href="#rank">個股排行</a><a href="#sector">類股</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#exdiv">除權息</a></nav>
+<select id="day" aria-label="選擇交易日"></select></div></header>
+
+<style>
+.hero{padding:32px 0 0}
+.hero .top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px 48px;align-items:end}
+h1{margin:0;font-size:clamp(20px,2.4vw,26px);font-weight:700;line-height:1.3}
+.big{font-size:clamp(68px,11vw,136px);line-height:.9;font-weight:800;margin:6px 0 8px;letter-spacing:-.01em}
+.chg{font-size:clamp(26px,3.4vw,38px);line-height:1.1}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 28px;margin:0}
+.facts div{border-top:2px solid var(--ink);padding-top:6px}
+.facts dt{font-size:14px;color:var(--mute)}.facts dd{margin:0;font-size:28px;line-height:1.2}.facts small{font-size:15px;font-weight:600}
+#chart{display:block;width:100%;height:clamp(230px,32vw,350px);margin-top:20px}
+#chart text{font:600 15px "Sofia Sans Condensed","Noto Sans TC",sans-serif}
+@media(max-width:760px){.hero .top{grid-template-columns:minmax(0,1fr)}.facts dd{font-size:24px}}
+#msg{padding:14px 0;color:var(--mute)}
+</style>
+<section class="hero" id="top"><div class="w"><p id="msg" role="status">正在讀取最新收盤資料…</p>
+<div class="top"><div><h1 id="hd">發行量加權股價指數</h1><div class="big n" id="px">—</div><div class="chg n" id="ch"></div></div>
+<dl class="facts n" id="facts"></dl></div></div>
+<svg id="chart" role="img" aria-label="加權指數每日收盤走勢"></svg></section>
+
+<style>
+.idx{background:var(--soft);padding-block:22px}
+.idx .w{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:16px 24px}
+.idx span{display:block;font-size:14px;color:var(--mute)}.idx b{font-size:24px;line-height:1.2;display:block}.idx i{font-style:normal;font-size:17px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#q{flex:1 1 200px;max-width:320px;font-size:16px}
+td .st{border:0;background:none;padding:0;min-height:40px;width:34px;font-size:20px;color:var(--mute);vertical-align:middle}
+td .st[aria-pressed=true]{color:var(--up)}
+td .co{border:0;background:none;padding:0;min-height:40px;text-align:left;vertical-align:middle;white-space:normal;line-height:1.25;max-width:calc(100% - 36px)}
+td .co:hover{color:var(--up)}td .co small{color:var(--mute);margin-left:6px}
+.lim{padding:2px 6px;border-radius:3px;color:var(--onfill)}.lim.up{background:var(--up)}.lim.down{background:var(--down)}.lim.up,.lim.down{color:var(--onfill)}
+#more{margin-top:14px}
+</style>
+<div class="idx"><div class="w" id="idx"></div></div>
+<section id="rank"><div class="w"><h2>個股排行</h2><p class="sub" id="rs"></p>
+<div class="bar"><div class="tabs" id="tabs"></div><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select></div>
+<div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交量（張）</th><th>成交值（億）</th></tr></thead><tbody id="rows"></tbody></table></div>
+<button id="more"></button></div></section>
+
+<style>
+#sector{background:var(--soft)}
+#sec{columns:2;column-gap:56px}
+.s{display:grid;grid-template-columns:8.5em minmax(0,1fr) 4em;gap:10px;align-items:center;break-inside:avoid;padding:4px 0;font-size:15px}
+.s i{display:block;height:18px;background:var(--up)}.s.d i{background:var(--down)}.s b{text-align:right;font-size:18px}
+@media(max-width:760px){#sec{columns:1}}
+</style>
+<section id="sector"><div class="w"><h2 id="sh">類股漲跌</h2><p class="sub">上市類股指數單日漲跌幅，由強到弱。</p><div id="sec"></div></div></section>
+
+<style>
+.inst{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:20px 32px;margin-bottom:36px}
+.inst div{border-top:6px solid var(--up);padding-top:8px}.inst .d{border-color:var(--down)}
+.inst b{display:block;font-size:42px;line-height:1.05}
+.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
+@media(max-width:980px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.four{grid-template-columns:minmax(0,1fr)}}
+.four ol{list-style:none;margin:0;padding:0}.four li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.four li b{font-size:18px}
+</style>
+<section id="inst"><div class="w"><h2 id="ih">三大法人買賣超</h2><p class="sub">金額單位為億元；個股買賣超單位為張。外資不含外資自營商。</p>
+<div class="inst n" id="ins"></div><div class="four" id="four"></div></div></section>
+
+<style>
+#margin{background:var(--ink);color:var(--bg)}#margin .sub,#margin dt{color:var(--bg);opacity:.78}
+.mg{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:24px 40px;margin:0}
+.mg dt{font-size:15px}.mg dd{margin:0;font-size:46px;line-height:1.1}.mg small{display:block;font-size:19px}.mg u{text-decoration:none;font-size:20px;margin-left:4px}
+</style>
+<section id="margin"><div class="w"><h2>融資融券餘額</h2><p class="sub">上市市場合計。每個交易日晚上公布，當日餘額在隔天可能有小幅調帳。</p><dl class="mg n" id="mg"></dl></div></section>
+
+<section id="exdiv"><div class="w"><h2>除權息預告</h2><p class="sub">只列今天起的除權息日。股利「待公告」表示發行公司尚未公布金額。</p>
+<div class="scroll"><table><thead><tr><th class="name">股票</th><th>日期</th><th>類型</th><th>現金股利（元）</th></tr></thead><tbody id="ex"></tbody></table></div></div></section>
+
+<style>
+footer{border-top:1px solid var(--line);padding-block:24px 40px;font-size:14px;color:var(--mute)}footer a{color:inherit}
+dialog{border:0;border-top:8px solid var(--up);background:var(--bg);color:var(--ink);width:min(520px,calc(100vw - 32px));padding:22px}
+dialog.d{border-color:var(--down)}dialog::backdrop{background:#0009}
+dialog .p{font-size:60px;line-height:1;margin:4px 0}
+.ohlc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.ohlc dt{font-size:14px;color:var(--mute)}.ohlc dd{margin:0;font-size:22px}
+#sp{width:100%;height:110px;display:block}
+</style>
+<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>公開 API，每個交易日 16:47 與 21:37 左右自動更新，非即時報價。<span id="fa"></span></p><p>本站與證交所、玩股網沒有關係。內容僅供參考，不構成投資建議；交易前請以證交所公告為準。</p></div></footer>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="p n" id="dp"></div><div class="n" id="dc" style="font-size:24px"></div><dl class="ohlc n" id="do"></dl><svg id="sp" role="img" aria-label="近期收盤走勢"></svg><p class="mute" id="dn" style="font-size:14px"></p><button id="dx">關閉</button></dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
