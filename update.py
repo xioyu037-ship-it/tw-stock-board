@@ -6,20 +6,19 @@
   python update.py --days 60   補齊最近 60 個交易日
 """
 import argparse
-import csv
-import io
 import json
 import re
 import ssl
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 BASE = "https://www.twse.com.tw/rwd/zh/"          # 證交所
-TAIFEX = "https://www.taifex.com.tw/cht/3/"       # 期交所
+TAIFEX = "https://openapi.taifex.com.tw/v1/"     # 期交所開放資料，只提供最新交易日
 TPEX = "https://www.tpex.org.tw/openapi/v1/"      # 櫃買中心開放資料
 DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
@@ -28,8 +27,9 @@ PAUSE = 4            # 每次請求間隔秒數，太快會被暫時封鎖
 KEEP_DAYS = 250      # 保留幾個交易日的完整檔案
 HISTORY_DAYS = 60    # 個股走勢圖用幾個交易日
 CHART_MONTHS = 6     # 大盤走勢圖回補幾個月
-INTRADAY_DAYS = 5    # 回補幾天的分時走勢
-OPTION_DAYS = 6      # 回補幾天的選擇權未平倉分布
+INTRADAY_DAYS = 20   # 回補幾天的分時走勢與分 K
+KLINE_MONTHS = 24    # 日 K 回補幾個月
+KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
 INDICES = [("臺灣50指數", "臺灣50"), ("臺灣中型100指數", "中型100"), ("半導體類指數", "半導體"),
            ("電子工業類指數", "電子工業"), ("金融保險類指數", "金融保險"),
@@ -54,23 +54,24 @@ def log(*a):
     print(*a, flush=True)
 
 
-def request(url, form=None, timeout=60):
-    """送出一次請求並回傳原始內容，失敗時重試。有 form 就用 POST。"""
+def request(url):
+    """讀取一個 JSON 網址，連線失敗時重試；被明確拒絕（4xx）就不重試。"""
     global _last
-    data = urllib.parse.urlencode(form).encode() if form else None
     error = None
     for attempt in range(4):
         wait = PAUSE - (time.monotonic() - _last)
         if wait > 0:
             time.sleep(wait)
         try:
-            req = urllib.request.Request(url, data=data, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
-            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r:
-                body = r.read()
-            if not form:
-                body = json.loads(body.decode("utf-8-sig"))
-            return body
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (tw-stock-board)",
+                                                       "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as r:
+                return json.loads(r.read().decode("utf-8-sig"))
+        except urllib.error.HTTPError as e:
+            error = e
+            if 400 <= e.code < 500 and e.code != 429:
+                break
+            log(f"  第 {attempt + 1} 次失敗：{e}")
         except (OSError, ValueError) as e:
             error = e
             log(f"  第 {attempt + 1} 次失敗：{e}")
@@ -87,20 +88,6 @@ def get(path, **params):
     if body.get("stat", "OK") != "OK":
         raise NoData(body["stat"])
     return body
-
-
-def taifex(page, start, end, **form):
-    """期交所下載頁的 CSV，回傳 list[dict]。沒有資料時期交所會回 HTML 網頁。"""
-    raw = request(TAIFEX + page, {"queryStartDate": start.replace("-", "/"),
-                                  "queryEndDate": end.replace("-", "/"), **form}, timeout=120)
-    content = raw.decode("cp950", errors="replace").strip()
-    if content.startswith("<") or "DateTime error" in content:
-        raise NoData("期交所沒有資料")
-    rows = [r for r in csv.reader(io.StringIO(content)) if r and r[0].strip()]
-    head = [h.strip() for h in rows[0]]
-    if len(rows) < 2:
-        raise NoData("期交所沒有資料")
-    return [{k: v.strip() for k, v in zip(head, r)} for r in rows[1:]]
 
 
 def text(v):
@@ -267,39 +254,89 @@ def fetch_intraday(d):
 
     body = get("TAIEX/MI_5MINS_INDEX", date=ymd(d))
     check_date(body, d)
-    index = sample(body["data"], body["fields"].index("發行量加權股價指數"))
+    rows, col = body["data"], body["fields"].index("發行量加權股價指數")
+    index = sample(rows, col)
     body = get("afterTrading/MI_5MINS", date=ymd(d))
     check_date(body, d)
     total = sample(body["data"], body["fields"].index("累積成交金額"))
     if None in index or None in total:
         raise RuntimeError(f"{d} 分時資料不完整")
-    return {"index": index, "value": [total[0]] + [b - a for a, b in zip(total, total[1:])]}
+    # 5 分 K：[開, 高, 低, 收, 成交金額百萬元]，共 54 根。09:00:00 那筆是昨日收盤，不算進去
+    ticks = [(text(r[0]), num(r[col])) for r in rows if num(r[col]) is not None]
+    bars = []
+    for i in range(54):
+        lo, hi = marks[i * 5], marks[i * 5 + 5]
+        v = [p for t, p in ticks if lo < t <= hi]
+        if not v:
+            raise RuntimeError(f"{d} 分 K 資料不完整")
+        bars.append([v[0], max(v), min(v), v[-1], total[i * 5 + 5] - total[i * 5]])
+    return {"index": index, "value": [total[0]] + [b - a for a, b in zip(total, total[1:])], "k5": bars}
 
 
 WHO = {"外資": "foreign", "投信": "trust", "自營": "dealer"}
+REPORT = "MarketDataOfMajorInstitutionalTradersDetailsOf"
 
 
-def fetch_futures(start, end):
-    """一段日期的台指期行情、三大法人留倉與 P/C 比：{日期: {...}}"""
+def iso(s):
+    """20261224 或民國 1151224 -> 2026-12-24"""
+    n = re.sub(r"\D", "", str(s))
+    return f"{int(n[:-4]) + (1911 if len(n) == 7 else 0)}-{n[-4:-2]}-{n[-2:]}"
+
+
+def taifex(name):
+    rows = request(TAIFEX + name)
+    if not rows:
+        raise NoData("期交所沒有資料")
+    return [{k: text(v) for k, v in r.items()} for r in rows]
+
+
+def fetch_tx():
+    """台指期各月份：{日期: [[月份, 收盤, 漲跌, 成交量, 結算價, 未平倉], ...]}，只取日盤、不含價差單"""
     out = {}
+    for r in taifex("DailyMarketReportFut"):
+        month = r["ContractMonth(Week)"]
+        if (r["Contract"] == "TX" and r["TradingSession"] == "一般" and re.fullmatch(r"\d{6}", month)
+                and num(r["OpenInterest"]) is not None):
+            out.setdefault(iso(r["Date"]), []).append(
+                [month, num(r["Last"]), num(r["Change"]), num(r["Volume"]),
+                 num(r["SettlementPrice"]), num(r["OpenInterest"])])
+    return out
 
-    def day(r, key="日期"):
-        return out.setdefault(datetime.strptime(r[key], "%Y/%m/%d").date().isoformat(), {})
 
-    # 台指期各月份：[月份, 收盤, 漲跌, 成交量, 結算價, 未平倉]，只取日盤、不含價差單
-    for r in taifex("futDataDown", start, end, down_type="1", commodity_id="TX", commodity_id2=""):
-        month = r["到期月份(週別)"]
-        if r["交易時段"] == "一般" and re.fullmatch(r"\d{6}", month) and num(r["未沖銷契約數"]) is not None:
-            day(r, "交易日期").setdefault("tx", []).append(
-                [month, num(r["收盤價"]), num(r["漲跌價"]), num(r["成交量"]), num(r["結算價"]), num(r["未沖銷契約數"])])
-    for r in taifex("futContractsDateDown", start, end, commodityId="TXF"):
-        day(r).setdefault("inst", {})[WHO[r["身份別"][:2]]] = num(r["多空未平倉口數淨額"])
-    for r in taifex("callsAndPutsDateDown", start, end, commodityId="TXO"):
-        side = "call" if r["買賣權別"] in ("CALL", "買權") else "put"
-        day(r).setdefault("opt", {}).setdefault(WHO[r["身份別"][:2]], {})[side] = num(r["未平倉口數買賣淨額"])
-    for r in taifex("pcRatioDown", start, end):
-        day(r)["pc"] = {"vol": num(r["買賣權成交量比率%"]), "oi": num(r["買賣權未平倉量比率%"]),
-                        "putOI": num(r["賣權未平倉量"]), "callOI": num(r["買權未平倉量"])}
+def fetch_fut_inst():
+    """三大法人台指期淨未平倉口數"""
+    out = {}
+    for r in taifex(REPORT + "FuturesContractsBytheDate"):
+        if r["ContractCode"] in ("臺股期貨", "TXF", "TX"):
+            out.setdefault(iso(r["Date"]), {})[WHO[r["Item"][:2]]] = num(r["OpenInterest(Net)"])
+    return out
+
+
+def fetch_opt_inst():
+    """三大法人臺指選擇權淨未平倉口數，買權與賣權分開"""
+    out = {}
+    for r in taifex(REPORT + "CallsAndPutsBytheDate"):
+        if r["ContractCode"] in ("臺指選擇權", "TXO"):
+            side = "call" if r["CallPut"].upper() in ("買權", "CALL") else "put"
+            out.setdefault(iso(r["Date"]), {}).setdefault(WHO[r["Item"][:2]], {})[side] = num(r["OpenInterest(Net)"])
+    return out
+
+
+def fetch_pc():
+    """臺指選擇權 P/C 比，約有最近 20 個交易日"""
+    return {iso(r["Date"]): {"vol": num(r["PutCallVolumeRatio%"]), "oi": num(r["PutCallOIRatio%"]),
+                             "putOI": num(r["PutOI"]), "callOI": num(r["CallOI"])} for r in taifex("PutCallRatio")}
+
+
+def fetch_chain():
+    """臺指選擇權各履約價未平倉：{日期: {到期月份: {履約價: [買權, 賣權]}}}"""
+    out = {}
+    for r in taifex("DailyMarketReportOpt"):
+        month, oi = r["ContractMonth(Week)"], num(r["OpenInterest"])
+        if (r["Contract"] == "TXO" and r["TradingSession"] == "一般" and oi is not None
+                and re.fullmatch(r"\d{6}([WF]\d)?", month)):
+            side = 0 if r["CallPut"].upper() in ("買權", "CALL", "C") else 1
+            out.setdefault(iso(r["Date"]), {}).setdefault(month, {}).setdefault(num(r["StrikePrice"]), [0, 0])[side] = oi
     return out
 
 
@@ -311,16 +348,8 @@ def expiry(month):
     return (first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (nth - 1))).isoformat()
 
 
-def fetch_options(d, previous):
-    """臺指選擇權各履約價未平倉：{到期月份: [[履約價, 買權, 賣權, 買權增減, 賣權增減], ...]}"""
-    chain = {}
-    for r in taifex("optDataDown", d, d, down_type="1", commodity_id="TXO", commodity_id2=""):
-        month, oi = r["到期月份(週別)"], num(r["未沖銷契約數"])
-        if r["交易時段"] == "一般" and oi is not None and re.fullmatch(r"\d{6}([WF]\d)?", month):
-            side = 0 if r["買賣權"] in ("買權", "Call") else 1
-            chain.setdefault(month, {}).setdefault(num(r["履約價"]), [0, 0])[side] = oi
-    if not any(sum(v) for k in chain.values() for v in k.values()):
-        raise NoData("尚未公布")
+def chain_rows(chain, previous):
+    """整理成 {到期月份: [[履約價, 買權, 賣權, 買權增減, 賣權增減], ...]}，依到期日排序"""
     out = {}
     for month in sorted(chain, key=expiry):
         old = {r[0]: r for r in (previous or {}).get(month, [])}
@@ -335,13 +364,12 @@ def fetch_options(d, previous):
 
 
 def fetch_otc():
-    """櫃買指數日線：[日期, 收盤, 漲跌]"""
+    """櫃買指數日線：[日期, 收盤, 漲跌, 開, 高, 低]"""
     out = []
     for r in request(TPEX + "tpex_index"):
-        s = re.sub(r"\D", "", r["Date"])
-        y, rest = (int(s[:-4]) + 1911 if len(s) == 7 else int(s[:-4])), s[-4:]
         if num(r["Close"]):
-            out.append([f"{y}-{rest[:2]}-{rest[2:]}", num(r["Close"]), num(r["Change"])])
+            out.append([iso(r["Date"]), num(r["Close"]), num(r["Change"]),
+                        num(r["Open"]), num(r["High"]), num(r["Low"])])
     if not out:
         raise NoData("櫃買指數沒有資料")
     return out
@@ -366,13 +394,48 @@ def update_market(market, today):
     have = {d[:7] for d in market}
     first = today.replace(day=1)
     for i in range(CHART_MONTHS):
-        if i == 0 or first.isoformat()[:7] not in have:
+        # 月初幾天連上個月一起重抓，避免漏掉月底
+        if i == 0 or (i == 1 and today.day <= 7) or first.isoformat()[:7] not in have:
             try:
                 for row in month_market(first.isoformat()):
                     market[row[0]] = row
             except NoData:
                 pass  # 月初第一個交易日之前沒有資料
         first = (first - timedelta(days=1)).replace(day=1)
+
+
+def fetch_kline_month(first_day, market):
+    """一個月的加權指數日 K：[日期, 開, 高, 低, 收, 成交金額]"""
+    bars = [[roc(r["日期"]), num(r["開盤指數"]), num(r["最高指數"]), num(r["最低指數"]), num(r["收盤指數"])]
+            for r in as_dicts(get("TAIEX/MI_5MINS_HIST", date=ymd(first_day)))]
+    value = {d: r[3] for d, r in market.items()}
+    if any(b[0] not in value for b in bars):
+        value.update({r[0]: r[3] for r in month_market(first_day)})
+    return [b + [value.get(b[0])] for b in bars]
+
+
+def update_kline(market, files, today):
+    """整理 K 線資料：日 K 逐月補齊，分 K 由每日檔案的 5 分 K 組成。"""
+    old = load(DATA / "kline.json", {})
+    daily = {r[0]: r for r in old.get("day", [])}
+    have = {d[:7] for d in daily}
+    first = today.replace(day=1)
+    for i in range(KLINE_MONTHS):
+        month = first.isoformat()[:7]
+        if i == 0 or (i == 1 and today.day <= 7) or month not in have:
+            for row in attempt(f"日 K {month}", fetch_kline_month, first.isoformat(), market) or []:
+                daily[row[0]] = row
+        first = (first - timedelta(days=1)).replace(day=1)
+    minute = {}
+    for f in files[-KLINE_MINUTE_DAYS:]:
+        x = load(f, {})
+        bars = (x.get("intra") or {}).get("k5")
+        if bars:
+            minute[x["date"]] = bars
+            if x["date"] not in daily:  # 官方日 K 還沒公布時，先用分 K 合成
+                daily[x["date"]] = [x["date"], bars[0][0], max(b[1] for b in bars), min(b[2] for b in bars),
+                                    x["taiex"]["close"], x["taiex"]["value"]]
+    save(DATA / "kline.json", {"day": [daily[d] for d in sorted(daily)], "m5": minute})
 
 
 def attempt(label, fn, *args):
@@ -387,7 +450,7 @@ def attempt(label, fn, *args):
     return None
 
 
-def update_day(d, intraday, previous):
+def update_day(d, intraday):
     """抓一天。已有的部分不重抓，尚未公布的部分留空，下次再補。"""
     path = DAYS / f"{d}.json"
     day, changed = load(path, None), False
@@ -406,32 +469,35 @@ def update_day(d, intraday, previous):
         fill("flow", fetch_flow)
     if "exEtf" not in (day.get("margin") or {}):
         fill("margin", fetch_margin)
-    if intraday and not day.get("intra"):
+    if intraday and "k5" not in (day.get("intra") or {}):
         fill("intra", fetch_intraday)
-    if previous is not False and not day.get("chain"):
-        fill("chain", fetch_options, previous)
     if changed:
         save(path, day)
         log(f"  已儲存 {d}（{len(day['stocks'])} 檔）")
     return day
 
 
-def update_futures(dates):
-    """期貨與法人留倉可以一次查一段日期，只查缺少的範圍，每次最多 28 天。"""
-    parts = ("tx", "inst", "opt", "pc")
-    missing = [d for d in dates if not all(k in (load(DAYS / f"{d}.json", {}).get("fut") or {}) for k in parts)]
-    while missing:
-        start = missing[0]
-        limit = (date.fromisoformat(start) + timedelta(days=28)).isoformat()
-        group = [d for d in missing if d < limit]
-        missing = missing[len(group):]
-        log(f"期貨與選擇權 {start} 至 {group[-1]}")
-        found = attempt("期貨與法人留倉", fetch_futures, start, group[-1]) or {}
-        for d in group:
-            if found.get(d):
-                day = load(DAYS / f"{d}.json", {})
-                day["fut"] = {**(day.get("fut") or {}), **found[d]}
-                save(DAYS / f"{d}.json", day)
+def update_derivatives(trading):
+    """期貨與選擇權。開放資料只有最新交易日，所以從第一次執行那天開始逐日累積。"""
+    parts = {}
+    for key, fn in (("tx", fetch_tx), ("inst", fetch_fut_inst), ("opt", fetch_opt_inst), ("pc", fetch_pc)):
+        for d, value in (attempt(f"期交所 {key}", fn) or {}).items():
+            parts.setdefault(d, {})[key] = value
+    chains = attempt("期交所 chain", fetch_chain) or {}
+    for d in sorted(set(parts) | set(chains)):
+        path = DAYS / f"{d}.json"
+        day = load(path, None)
+        if day is None:
+            continue
+        before = json.dumps([day.get("fut"), day.get("chain")])
+        day["fut"] = {**(day.get("fut") or {}), **parts.get(d, {})}
+        if any(any(v) for k in chains.get(d, {}).values() for v in k.values()):
+            earlier = [x for x in trading if x < d]
+            previous = load(DAYS / f"{earlier[-1]}.json", {}).get("chain") if earlier else None
+            day["chain"] = chain_rows(chains[d], previous)
+        if json.dumps([day["fut"], day.get("chain")]) != before:
+            save(path, day)
+            log(f"  已更新 {d}")
 
 
 def summarize(files, trading):
@@ -486,18 +552,15 @@ def main():
     # 收盤後大盤月報可能還沒列出今天，直接試抓今天
     if today.isoformat() not in market and today.weekday() < 5 and now.hour >= 14:
         wanted.append(today.isoformat())
-    chain = load(DAYS / f"{wanted[-OPTION_DAYS - 1]}.json", {}).get("chain") if len(wanted) > OPTION_DAYS else None
-    done = []
     for i, d in enumerate(wanted):
         log(d)
         left = len(wanted) - i
-        day = attempt(d, update_day, d, left <= INTRADAY_DAYS, chain if left <= OPTION_DAYS else False)
+        day = attempt(d, update_day, d, left <= INTRADAY_DAYS)
         if day:
             t = day["taiex"]
             market.setdefault(d, [d, t["close"], t["chg"], t["value"]])
-            chain = day.get("chain")
-            done.append(d)
-    update_futures(done)
+    log("期貨與選擇權")
+    update_derivatives(sorted(market))
 
     log("櫃買指數")
     otc = {r[0]: r for r in old.get("otc", [])}
@@ -510,9 +573,11 @@ def main():
     if not files:
         sys.exit("沒有抓到任何交易日的資料")
     trend = summarize(files, sorted(market))
+    log("K 線")
+    update_kline(market, files, today)
     save(DATA / "index.json", {"updated": now.strftime("%Y/%m/%d %H:%M"), "days": [f.stem for f in reversed(files)],
                                "market": [market[d] for d in sorted(market)][-KEEP_DAYS:],
-                               "otc": [otc[d] for d in sorted(otc)][-KEEP_DAYS:], "trend": trend})
+                               "otc": [otc[d] for d in sorted(otc)][-1000:], "trend": trend})
     save(DATA / "status.json", {"updated": now.strftime("%Y/%m/%d %H:%M"), "failures": failures})
     log(f"完成，最新交易日 {files[-1].stem}")
     if failures:
