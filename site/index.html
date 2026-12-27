@@ -3,132 +3,121 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>台股收盤看板</title>
-<meta name="description" content="台股每日收盤資訊：大盤、類股、個股排行、三大法人、融資融券與除權息，資料取自臺灣證券交易所。">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Sofia+Sans+Condensed:wght@600;800&display=swap" rel="stylesheet">
+<title>看板</title>
+<meta name="description" content="台股每日收盤資訊：大盤、三大法人、融資融券、類股、個股排行、期貨與選擇權。">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#16110f,#f6efec);--mute:light-dark(#655c58,#b3a6a0);--line:light-dark(#e4dedb,#372d29);--soft:light-dark(#f5f1ef,#1f1815);--up:light-dark(#d32f0f,#ff6a45);--down:light-dark(#087a4d,#3fcb8c);--onfill:light-dark(#fff,#120d0b)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:light dark;--bg:light-dark(#f1f2f4,#111315);--card:light-dark(#fff,#1b1e21);--ink:light-dark(#1d2125,#eceef0);--mute:light-dark(#626a73,#a0a8b0);--line:light-dark(#dfe2e6,#33383d);--head:light-dark(#f6f7f9,#23272b);
+--up:light-dark(#d9261c,#ff6b5e);--down:light-dark(#0a7f3f,#41c77f);--blue:light-dark(#2b7fd0,#64aef5);--teal:light-dark(#12a594,#2cc7b4);--amber:light-dark(#e5980a,#f5b53d);--pink:light-dark(#d6336c,#f2709c)}
 *{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:64px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
-.w{max-width:1240px;margin:auto;padding-inline:clamp(16px,3vw,32px)}
-.n{font-family:"Sofia Sans Condensed","Noto Sans TC",sans-serif;font-variant-numeric:tabular-nums;font-weight:600}
+html{scroll-padding-top:60px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans TC",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+.w{max-width:1280px;margin:auto;padding-inline:clamp(10px,2vw,24px)}
 .up{color:var(--up)}.down{color:var(--down)}.mute{color:var(--mute)}
-h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;font-weight:900;margin:0 0 6px}
-h3{font-size:17px;margin:0 0 8px}
-section{padding-block:44px}
-.sub{color:var(--mute);margin:0 0 20px;font-size:15px;max-width:68ch}
-button,select,input{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:0 14px}
-button{cursor:pointer}:focus-visible{outline:3px solid var(--up);outline-offset:2px}
-.scroll{overflow-x:auto}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+header .w{display:flex;align-items:center;gap:16px;height:52px}
+header b{font-size:20px;white-space:nowrap}
+nav{display:flex;flex:1;overflow-x:auto;scrollbar-width:none}
+nav a{flex:none;color:inherit;text-decoration:none;padding:12px 10px}
+nav a:hover{color:var(--up)}
+h2{font-size:20px;font-weight:700;margin:26px 0 10px}
+h3{font-size:16px;font-weight:700;margin:0}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px;grid-column:span 2}
+.half{grid-column:span 3}.wide{grid-column:span 4}.full{grid-column:1/-1}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.big{font-size:30px;font-weight:500;line-height:1.15}
+.line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;margin-bottom:6px;font-size:16px}
+.line .r{margin-left:auto}
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.tile>span{display:block;font-size:13px;color:var(--mute)}.tile b{display:block;font-size:20px;font-weight:500;line-height:1.35}.tile small{font-size:13px}
+.ch{position:relative}.ch svg{display:block;width:100%;height:200px}.ch.tall svg{height:300px}#c-inst svg{height:270px}
+.ch text{font-size:12px;fill:var(--mute);font-family:inherit}
+.tip{position:absolute;top:4px;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:4px;box-shadow:0 2px 8px #0003;padding:6px 10px;font-size:13px;white-space:nowrap;z-index:2}
+.tip[hidden]{display:none}
+.dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.leg{display:flex;justify-content:center;flex-wrap:wrap;gap:2px 16px;font-size:13px;color:var(--mute);margin:4px 0 8px}
 table{width:100%;border-collapse:collapse}
-th{font-size:14px;font-weight:500;color:var(--mute);text-align:right;padding:8px 10px;border-bottom:2px solid var(--ink);white-space:nowrap}
-td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
-td.n{font-size:19px}
-th:first-child,td:first-child{text-align:left;padding-left:0}
-@media(max-width:600px){section{padding-block:32px}td,th{padding-inline:7px}td.n{font-size:17px}.scroll .name{position:sticky;left:0;background:var(--bg);width:36vw}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+th{background:var(--head);font-size:13px;font-weight:500;color:var(--mute);text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+th:first-child,td:first-child{text-align:left}
+.fix{table-layout:fixed;font-size:14px}.fix td,.fix th{padding-inline:4px}.fix th:first-child{width:22px}.fix th:nth-child(3){width:19%}.fix th:nth-child(4){width:23%}.fix th:nth-child(5){width:25%}
+.nm{text-align:left!important;overflow:hidden;text-overflow:ellipsis}
+.scroll{overflow-x:auto}
+button,select,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:4px;min-height:40px;padding:0 12px}
+button{cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.tabs{display:flex;flex-wrap:wrap;gap:0 2px;border-bottom:1px solid var(--line);margin-bottom:2px}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:0 8px;font-size:14px}
+.tabs [aria-pressed=true]{border-color:var(--up);color:var(--up);font-weight:700}
+.link{border:0;background:none;padding:0;min-height:32px;text-align:left;color:var(--blue);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.link small{color:var(--mute);margin-left:5px}
+.st{border:0;background:none;padding:0;min-height:36px;width:28px;font-size:18px;color:var(--mute);vertical-align:middle}.st[aria-pressed=true]{color:var(--amber)}
+.lim{padding:1px 5px;border-radius:3px;color:var(--card)}.lim.up{background:var(--up);color:var(--card)}.lim.down{background:var(--down);color:var(--card)}
+.sec{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
+.sec div{border-radius:4px;padding:9px 6px;text-align:center;font-size:14px;border:1px solid var(--line)}.sec b{display:block;font-size:17px;font-weight:500}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar .tabs{border:0;margin:0}
+#q{flex:1 1 180px;max-width:280px;font-size:16px}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.oi{max-height:440px;overflow-y:auto}
+.oi div{display:grid;grid-template-columns:minmax(0,1fr) 58px minmax(0,1fr);align-items:center;font-size:13px;line-height:22px}
+.oi b{text-align:center;font-weight:500}.oi .at b{background:var(--ink);color:var(--card);border-radius:3px}
+.oi span{display:flex;align-items:center;gap:6px}.oi span:first-child{flex-direction:row-reverse}
+.oi i{height:15px;background:var(--up);opacity:.55;flex:none}.oi span:last-child i{background:var(--down)}.oi .mx{opacity:1}
+.oi small{white-space:nowrap}
+dialog{border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);width:min(520px,calc(100vw - 24px));padding:18px}
+dialog::backdrop{background:#0008}
+.ohlc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.ohlc div{border:1px solid var(--line);border-radius:4px;padding:6px 8px}.ohlc dt{font-size:12px;color:var(--mute)}.ohlc dd{margin:0;font-size:16px}
+footer{padding:22px 0 36px;font-size:13px;color:var(--mute)}footer a{color:inherit}footer p{margin:4px 0}
+#msg{margin:14px 0 0;color:var(--mute)}
+@media(max-width:1000px){.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.sec{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:680px){.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.sec{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.sec div{font-size:12px;padding:7px 2px}.sec b{font-size:15px}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
+header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:space-between}nav{order:3;flex:1 0 100%}html{scroll-padding-top:104px}.scroll .name{position:sticky;left:0;background:var(--card);max-width:42vw}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-
-<style>
-header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
-header .w{display:flex;align-items:center;gap:20px;height:56px}
-header b{font-weight:900;font-size:19px;white-space:nowrap}
-nav{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none}
-nav a{flex:none;color:inherit;text-decoration:none;padding:10px;font-size:15px}
-nav a:hover{color:var(--up)}
-#day{flex:none;padding:0 8px}
-@media(max-width:600px){header .w{gap:8px;flex-wrap:wrap;height:auto;padding-block:6px 0;justify-content:space-between}nav{order:3;flex:1 0 100%;margin-inline:-10px}html{scroll-padding-top:110px}}
-</style>
-<header><div class="w"><b>台股收盤看板</b>
-<nav aria-label="區塊"><a href="#rank">個股排行</a><a href="#sector">類股</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#exdiv">除權息</a></nav>
+<header><div class="w"><b>看板</b>
+<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#sector">類股</a><a href="#rank">個股排行</a><a href="#deriv">期貨選擇權</a></nav>
 <select id="day" aria-label="選擇交易日"></select></div></header>
+<main class="w">
+<p id="msg" role="status">正在讀取資料…</p>
 
-<style>
-.hero{padding:32px 0 0}
-.hero .top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px 48px;align-items:end}
-h1{margin:0;font-size:clamp(20px,2.4vw,26px);font-weight:700;line-height:1.3}
-.big{font-size:clamp(68px,11vw,136px);line-height:.9;font-weight:800;margin:6px 0 8px;letter-spacing:-.01em}
-.chg{font-size:clamp(26px,3.4vw,38px);line-height:1.1}
-.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 28px;margin:0}
-.facts div{border-top:2px solid var(--ink);padding-top:6px}
-.facts dt{font-size:14px;color:var(--mute)}.facts dd{margin:0;font-size:28px;line-height:1.2}.facts small{font-size:15px;font-weight:600}
-#chart{display:block;width:100%;height:clamp(230px,32vw,350px);margin-top:20px}
-#chart text{font:600 15px "Sofia Sans Condensed","Noto Sans TC",sans-serif}
-@media(max-width:760px){.hero .top{grid-template-columns:minmax(0,1fr)}.facts dd{font-size:24px}}
-#msg{padding:14px 0;color:var(--mute)}
-</style>
-<section class="hero" id="top"><div class="w"><p id="msg" role="status">正在讀取最新收盤資料…</p>
-<div class="top"><div><h1 id="hd">發行量加權股價指數</h1><div class="big n" id="px">—</div><div class="chg n" id="ch"></div></div>
-<dl class="facts n" id="facts"></dl></div></div>
-<svg id="chart" role="img" aria-label="加權指數每日收盤走勢"></svg></section>
+<section id="market"><h2>台股大盤</h2>
+<div class="grid">
+<div class="card half"><h3>加權指數</h3><div class="line" id="tw"></div><div class="ch tall" id="c-tw"></div></div>
+<div class="card half"><h3>櫃買指數</h3><div class="line" id="otc"></div><div class="ch tall" id="c-otc"></div></div>
+</div><div class="tiles" id="tiles"></div></section>
 
-<style>
-.idx{background:var(--soft);padding-block:22px}
-.idx .w{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:16px 24px}
-.idx span{display:block;font-size:14px;color:var(--mute)}.idx b{font-size:24px;line-height:1.2;display:block}.idx i{font-style:normal;font-size:17px}
-.bar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.tabs{display:flex;flex-wrap:wrap;gap:6px}
-.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-#q{flex:1 1 200px;max-width:320px;font-size:16px}
-td .st{border:0;background:none;padding:0;min-height:40px;width:34px;font-size:20px;color:var(--mute);vertical-align:middle}
-td .st[aria-pressed=true]{color:var(--up)}
-td .co{border:0;background:none;padding:0;min-height:40px;text-align:left;vertical-align:middle;white-space:normal;line-height:1.25;max-width:calc(100% - 36px)}
-td .co:hover{color:var(--up)}td .co small{color:var(--mute);margin-left:6px}
-.lim{padding:2px 6px;border-radius:3px;color:var(--onfill)}.lim.up{background:var(--up)}.lim.down{background:var(--down)}.lim.up,.lim.down{color:var(--onfill)}
-#more{margin-top:14px}
-</style>
-<div class="idx"><div class="w" id="idx"></div></div>
-<section id="rank"><div class="w"><h2>個股排行</h2><p class="sub" id="rs"></p>
-<div class="bar"><div class="tabs" id="tabs"></div><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select></div>
+<section id="inst"><h2>三大法人</h2><div class="grid">
+<div class="card"><div class="top"><h3>三大法人買賣超</h3><span class="mute">億元</span></div><div class="ch" id="c-inst"></div><div id="t-inst"></div></div>
+<div class="card"><div class="top"><h3>外資買賣超</h3><span class="mute">張</span></div><div class="tabs" id="b-foreign"></div><div id="t-foreign"></div></div>
+<div class="card"><div class="top"><h3>投信買賣超</h3><span class="mute">張</span></div><div class="tabs" id="b-trust"></div><div id="t-trust"></div></div>
+</div></section>
+
+<section id="margin"><h2>融資融券</h2><div class="grid">
+<div class="card half"><div class="top"><h3>融資融券餘額</h3><span class="mute">左：融券張數　右：融資億元</span></div><div class="ch" id="c-mg"></div><div id="t-mg"></div></div>
+<div class="card half"><div class="top"><h3>資券扣除 ETF</h3><span class="mute">左：融券張數　右：融資張數</span></div><div class="ch" id="c-mx"></div><div id="t-mx"></div></div>
+</div></section>
+
+<section id="sector"><h2>類股</h2><div class="card"><div class="sec" id="sec"></div></div></section>
+
+<section id="rank"><h2>個股排行</h2><div class="card">
+<div class="bar"><div class="tabs" id="tabs"></div><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"></div>
 <div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交量（張）</th><th>成交值（億）</th></tr></thead><tbody id="rows"></tbody></table></div>
-<button id="more"></button></div></section>
+<button id="more" style="margin-top:10px"></button></div></section>
 
-<style>
-#sector{background:var(--soft)}
-#sec{columns:2;column-gap:56px}
-.s{display:grid;grid-template-columns:8.5em minmax(0,1fr) 4em;gap:10px;align-items:center;break-inside:avoid;padding:4px 0;font-size:15px}
-.s i{display:block;height:18px;background:var(--up)}.s.d i{background:var(--down)}.s b{text-align:right;font-size:18px}
-@media(max-width:760px){#sec{columns:1}}
-</style>
-<section id="sector"><div class="w"><h2 id="sh">類股漲跌</h2><p class="sub">上市類股指數單日漲跌幅，由強到弱。</p><div id="sec"></div></div></section>
-
-<style>
-.inst{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:20px 32px;margin-bottom:36px}
-.inst div{border-top:6px solid var(--up);padding-top:8px}.inst .d{border-color:var(--down)}
-.inst b{display:block;font-size:42px;line-height:1.05}
-.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
-@media(max-width:980px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.four{grid-template-columns:minmax(0,1fr)}}
-.four ol{list-style:none;margin:0;padding:0}.four li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
-.four li b{font-size:18px}
-</style>
-<section id="inst"><div class="w"><h2 id="ih">三大法人買賣超</h2><p class="sub">金額單位為億元；個股買賣超單位為張。外資不含外資自營商。</p>
-<div class="inst n" id="ins"></div><div class="four" id="four"></div></div></section>
-
-<style>
-#margin{background:var(--ink);color:var(--bg)}#margin .sub,#margin dt{color:var(--bg);opacity:.78}
-.mg{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:24px 40px;margin:0}
-.mg dt{font-size:15px}.mg dd{margin:0;font-size:46px;line-height:1.1}.mg small{display:block;font-size:19px}.mg u{text-decoration:none;font-size:20px;margin-left:4px}
-</style>
-<section id="margin"><div class="w"><h2>融資融券餘額</h2><p class="sub">上市市場合計。每個交易日晚上公布，當日餘額在隔天可能有小幅調帳。</p><dl class="mg n" id="mg"></dl></div></section>
-
-<section id="exdiv"><div class="w"><h2>除權息預告</h2><p class="sub">只列今天起的除權息日。股利「待公告」表示發行公司尚未公布金額。</p>
-<div class="scroll"><table><thead><tr><th class="name">股票</th><th>日期</th><th>類型</th><th>現金股利（元）</th></tr></thead><tbody id="ex"></tbody></table></div></div></section>
-
-<style>
-footer{border-top:1px solid var(--line);padding-block:24px 40px;font-size:14px;color:var(--mute)}footer a{color:inherit}
-dialog{border:0;border-top:8px solid var(--up);background:var(--bg);color:var(--ink);width:min(520px,calc(100vw - 32px));padding:22px}
-dialog.d{border-color:var(--down)}dialog::backdrop{background:#0009}
-dialog .p{font-size:60px;line-height:1;margin:4px 0}
-.ohlc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}.ohlc dt{font-size:14px;color:var(--mute)}.ohlc dd{margin:0;font-size:22px}
-#sp{width:100%;height:110px;display:block}
-</style>
-<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>公開 API，每個交易日 16:47 與 21:37 左右自動更新，非即時報價。<span id="fa"></span></p><p>本站與證交所、玩股網沒有關係。內容僅供參考，不構成投資建議；交易前請以證交所公告為準。</p></div></footer>
-<dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="p n" id="dp"></div><div class="n" id="dc" style="font-size:24px"></div><dl class="ohlc n" id="do"></dl><svg id="sp" role="img" aria-label="近期收盤走勢"></svg><p class="mute" id="dn" style="font-size:14px"></p><button id="dx">關閉</button></dialog>
-
+<section id="deriv"><h2>期貨與選擇權</h2><div class="grid">
+<div class="card"><h3>台指期</h3><div class="line" id="tx"></div><div class="ch" id="c-tx"></div><div id="t-tx"></div></div>
+<div class="card"><div class="top"><h3>三大法人台指期留倉</h3><span class="mute">淨口數</span></div><div class="ch" id="c-fut"></div><div id="t-fut"></div></div>
+<div class="card"><div class="top"><h3>選擇權 P/C 比</h3><span class="mute">賣權 ÷ 買權，%</span></div><div class="ch" id="c-pc"></div><div id="t-pc"></div></div>
+<div class="card wide"><div class="top"><h3>選擇權支撐壓力</h3><select id="exp" aria-label="到期月份"></select></div><div id="oi-sum" class="line"></div><div class="oi" id="oi"></div><p class="note">各履約價未平倉口數，括號內是比前一日增減。未平倉量看不出是買方還是賣方，只能當參考。</p></div>
+<div class="card"><div class="top"><h3>法人選擇權留倉</h3><span class="mute">淨口數</span></div><div id="t-opt"></div><p class="note">正數是淨買方，負數是淨賣方。</p></div>
+</div></section>
+</main>
+<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
+<dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="line" id="dp"></div><dl class="ohlc" id="do"></dl><div class="ch" id="c-stock"></div><p class="note" id="dn"></p><button id="dx" style="margin-top:10px">關閉</button></dialog>
 <script src="app.js"></script>
 </body>
 </html>

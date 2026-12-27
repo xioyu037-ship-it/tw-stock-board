@@ -1,6 +1,6 @@
-# 台股收盤看板
+# 看板
 
-每個交易日自動抓取臺灣證券交易所的收盤資料，更新成一個靜態網站。
+每個交易日自動抓取證交所、櫃買中心與期交所的收盤資料，更新成一個靜態網站。
 由 GitHub Actions 定時執行，不需要自己的主機，也不需要 API 金鑰。
 
 ## 安裝（第一次約需 10 分鐘）
@@ -26,16 +26,19 @@
 
 ## 資料來源
 
-都是 `https://www.twse.com.tw/rwd/zh/` 下的證交所資料：
-
-| 內容 | 路徑 |
+| 內容 | 來源 |
 |---|---|
-| 個股行情、指數、類股、漲跌家數 | `afterTrading/MI_INDEX` |
-| 大盤歷史走勢 | `afterTrading/FMTQIK` |
-| 三大法人金額 | `fund/BFI82U` |
-| 個股外資、投信買賣超 | `fund/T86` |
-| 融資融券 | `marginTrading/MI_MARGN` |
-| 除權息預告 | `exRight/TWT48U` |
+| 個股行情、指數、類股、漲跌家數 | 證交所 `afterTrading/MI_INDEX` |
+| 加權指數分時走勢、每分鐘成交金額 | 證交所 `TAIEX/MI_5MINS_INDEX`、`afterTrading/MI_5MINS` |
+| 大盤歷史走勢 | 證交所 `afterTrading/FMTQIK` |
+| 三大法人金額、個股外資與投信買賣超 | 證交所 `fund/BFI82U`、`fund/T86` |
+| 融資融券（含扣除 ETF） | 證交所 `marginTrading/MI_MARGN` |
+| 櫃買指數日線 | 櫃買中心開放資料 `tpex_index` |
+| 台指期行情、法人期貨留倉 | 期交所 `futDataDown`、`futContractsDateDown` |
+| 選擇權未平倉、法人留倉、P/C 比 | 期交所 `optDataDown`、`callsAndPutsDateDown`、`pcRatioDown` |
+
+分時走勢保留最近 5 個交易日起、選擇權未平倉分布保留最近 6 個交易日起，之後逐日累積。
+抓取失敗的項目會記在 `site/data/status.json`。
 
 ## 在自己的電腦上執行
 
@@ -55,4 +58,4 @@ python -m http.server 8000 --directory site
 - **想補更多歷史**：執行 `python update.py --days 60`。請保留程式裡的請求間隔，太快會被證交所暫時封鎖。
 - **改更新時間**：修改 `update.yml` 的 `cron`，用的是 UTC，等於台北時間減 8 小時。
 
-資料僅供參考，不構成投資建議。公開或商業使用前，請確認證交所的資料使用規定。
+資料僅供參考，不構成投資建議。公開或商業使用前，請確認證交所、櫃買中心與期交所的資料使用規定。
