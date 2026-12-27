@@ -21,6 +21,7 @@ nav{display:flex;flex:1;overflow-x:auto;scrollbar-width:none}
 nav a{flex:none;color:inherit;text-decoration:none;padding:12px 10px}
 nav a:hover{color:var(--up)}
 h2{font-size:20px;font-weight:700;margin:26px 0 10px}
+h2.sub{font-size:17px;margin:20px 0 10px}
 h3{font-size:16px;font-weight:700;margin:0}
 .grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px;grid-column:span 2}
@@ -64,6 +65,8 @@ button{cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offse
 .per{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-bottom:8px}.per button{flex:none;min-height:36px}
 .kbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;min-height:36px;margin-top:4px}.kbar .r{margin-left:auto;display:flex;gap:6px}.kbar button{min-width:36px}
 .k svg{cursor:grab;touch-action:pan-y}.card.full .ch.tall svg{height:min(62vh,560px)}
+.log{max-height:370px;overflow:auto}.log thead th{position:sticky;top:0;z-index:1}.log td:first-child,.log th:first-child{position:sticky;left:0;background:var(--card)}.log thead th:first-child{background:var(--head);z-index:2}.log td,.log th{padding-inline:7px}.log td small,.two td small{display:block;font-size:12px;line-height:1.3}
+.two th{text-align:center;border-left:1px solid var(--line)}.two td{border-left:1px solid var(--line)}.two th:first-child,.two td:first-child{border-left:0}.two tr:first-child th:first-child{text-align:left}
 .oi{max-height:440px;overflow-y:auto}
 .oi div{display:grid;grid-template-columns:minmax(0,1fr) 58px minmax(0,1fr);align-items:center;font-size:13px;line-height:22px}
 .oi b{text-align:center;font-weight:500}.oi .at b{background:var(--ink);color:var(--card);border-radius:3px}
@@ -76,14 +79,14 @@ dialog::backdrop{background:#0008}
 footer{padding:22px 0 36px;font-size:13px;color:var(--mute)}footer a{color:inherit}footer p{margin:4px 0}
 #msg{margin:14px 0 0;color:var(--mute)}
 @media(max-width:1000px){.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.sec{grid-template-columns:repeat(6,minmax(0,1fr))}}
-@media(max-width:680px){.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.sec{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.sec div{font-size:12px;padding:7px 2px}.sec b{font-size:15px}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.sec{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.sec div{font-size:12px;padding:7px 2px}.sec b{font-size:15px}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
 header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:space-between}nav{order:3;flex:1 0 100%}html{scroll-padding-top:104px}.scroll .name{position:sticky;left:0;background:var(--card);max-width:42vw}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header><div class="w"><b>看板</b>
-<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#sector">類股</a><a href="#rank">個股排行</a><a href="#deriv">期貨選擇權</a></nav>
+<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#sector">類股</a><a href="#deriv">期貨選擇權</a><a href="#rank">個股排行</a></nav>
 <select id="day" aria-label="選擇交易日"></select></div></header>
 <main class="w">
 <p id="msg" role="status">正在讀取資料…</p>
@@ -107,20 +110,30 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 
 <section id="sector"><h2>類股</h2><div class="card"><div class="sec" id="sec"></div></div></section>
 
+<section id="deriv"><h2>期貨與選擇權</h2><div class="grid">
+<div class="card"><div class="top"><h3>台指期</h3><span class="mute">近 20 日</span></div><div class="line" id="tx"></div><div class="ch" id="c-tx"></div><div id="t-tx"></div></div>
+<div class="card"><div class="top"><h3>各月合約未平倉口數</h3></div><div class="tabs" id="b-months"></div><p class="note" id="n-months"></p><div class="log" id="t-months"></div></div>
+<div class="card"><div class="top"><h3>三大法人台指期留倉</h3><span class="mute">近 20 日，淨口數</span></div><div class="ch" id="c-fut"></div><div id="t-fut"></div></div>
+<div class="card"><div class="top"><h3>選擇權 P/C 比</h3><span class="mute">賣權 ÷ 買權，%</span></div><div class="ch" id="c-pc"></div><div id="t-pc"></div></div>
+<div class="card wide"><div class="top"><h3>選擇權支撐壓力</h3><select id="exp" aria-label="到期月份"></select></div><div id="oi-sum" class="line"></div><div class="oi" id="oi"></div><p class="note">各履約價未平倉口數，括號內是比前一日增減。未平倉量看不出是買方還是賣方，只能當參考。</p></div>
+</div>
+<h2 class="sub">三大法人選擇權多空未平倉</h2><div class="grid">
+<div class="card half"><h3>外資選擇權合成部位（口數）</h3><div class="ch" id="c-ol"></div></div>
+<div class="card half"><h3>外資選擇權合成部位（金額／千元）</h3><div class="ch" id="c-oa"></div></div>
+<div class="card full"><div class="top"><div class="tabs" id="b-opt"></div><span class="mute" id="u-opt"></span></div><div class="scroll" id="t-opt"></div><p class="note">合成多單 = 買進買權 + 賣出賣權；合成空單 = 賣出買權 + 買進賣權。括號內是比前一日增減。</p></div>
+</div>
+<h2 class="sub">大額交易人選擇權多空未平倉</h2><div class="grid">
+<div class="card full"><div class="tabs" id="b-lg"></div><div class="scroll" id="t-lg"></div><p class="note">單位是口。「特法」是特定法人，包含證券商、外資、投信等。期交所只公布最新一天，走勢從本站開始收錄那天累積。</p></div>
+<div class="card half"><h3 id="h-l5"></h3><div class="ch" id="c-l5"></div></div>
+<div class="card half"><h3 id="h-l10"></h3><div class="ch" id="c-l10"></div></div>
+</div></section>
+
 <section id="rank"><h2>個股排行</h2><div class="card">
 <div class="bar"><div class="tabs" id="tabs"></div><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"></div>
 <div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交量（張）</th><th>成交值（億）</th></tr></thead><tbody id="rows"></tbody></table></div>
 <button id="more" style="margin-top:10px"></button></div></section>
-
-<section id="deriv"><h2>期貨與選擇權</h2><div class="grid">
-<div class="card"><h3>台指期</h3><div class="line" id="tx"></div><div class="tabs per" id="s-tx" role="group" aria-label="台指期期間"></div><div class="ch" id="c-tx"></div><div id="t-tx"></div></div>
-<div class="card"><div class="top"><h3>三大法人台指期留倉</h3><span class="mute">淨口數</span></div><div class="tabs per" id="s-fut" role="group" aria-label="法人留倉期間"></div><div class="ch" id="c-fut"></div><div id="t-fut"></div></div>
-<div class="card"><div class="top"><h3>選擇權 P/C 比</h3><span class="mute">賣權 ÷ 買權，%</span></div><div class="ch" id="c-pc"></div><div id="t-pc"></div></div>
-<div class="card wide"><div class="top"><h3>選擇權支撐壓力</h3><select id="exp" aria-label="到期月份"></select></div><div id="oi-sum" class="line"></div><div class="oi" id="oi"></div><p class="note">各履約價未平倉口數，括號內是比前一日增減。未平倉量看不出是買方還是賣方，只能當參考。</p></div>
-<div class="card"><div class="top"><h3>法人選擇權留倉</h3><span class="mute">淨口數</span></div><div id="t-opt"></div><p class="note">正數是淨買方，負數是淨賣方。</p></div>
-</div></section>
 </main>
-<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>；期貨歷史資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
+<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>；期貨與選擇權歷史資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
 <dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="line" id="dp"></div><dl class="ohlc" id="do"></dl><div class="ch" id="c-stock"></div><p class="note" id="dn"></p><button id="dx" style="margin-top:10px">關閉</button></dialog>
 <script src="app.js"></script>
 </body>

@@ -30,7 +30,8 @@ HISTORY_DAYS = 60    # 個股走勢圖用幾個交易日
 CHART_MONTHS = 6     # 大盤走勢圖回補幾個月
 INTRADAY_DAYS = 20   # 回補幾天的分時走勢與分 K
 KLINE_MONTHS = 24    # 日 K 回補幾個月
-FUTURES_DAYS = 730   # 期貨與法人留倉的歷史回補幾天（日曆天）
+FUTURES_DAYS = 400   # 期貨與選擇權的每日紀錄保留幾天（日曆天），約 13 個月份合約
+FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會重新整理
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
 INDICES = [("臺灣50指數", "臺灣50"), ("臺灣中型100指數", "中型100"), ("半導體類指數", "半導體"),
@@ -315,12 +316,34 @@ def fetch_fut_inst():
 
 
 def fetch_opt_inst():
-    """三大法人臺指選擇權淨未平倉口數，買權與賣權分開"""
+    """三大法人臺指選擇權未平倉：{日期: {法人: {call: [買方口數, 賣方口數, 買方金額, 賣方金額], put: [...]}}}，金額是千元"""
     out = {}
     for r in taifex(REPORT + "CallsAndPutsBytheDate"):
         if r["ContractCode"] in ("臺指選擇權", "TXO"):
             side = "call" if r["CallPut"].upper() in ("買權", "CALL") else "put"
-            out.setdefault(iso(r["Date"]), {}).setdefault(WHO[r["Item"][:2]], {})[side] = num(r["OpenInterest(Net)"])
+            out.setdefault(iso(r["Date"]), {}).setdefault(WHO[r["Item"][:2]], {})[side] = [
+                num(r["OpenInterest(Long)"]), num(r["OpenInterest(Short)"]),
+                num(r["ContractValueofOpenInterest(Long)(Thousands)"]),
+                num(r["ContractValueofOpenInterest(Short)(Thousands)"])]
+    return out
+
+
+def fetch_large():
+    """大額交易人臺指選擇權未沖銷部位。
+    {日期: {week|month|all: {all|inst: {call|put: [前五大買, 前五大賣, 前十大買, 前十大賣, 全市場]}}, code: 月選代碼}}"""
+    raw = {}
+    for r in taifex("OpenInterestOfLargeTradersOptions"):
+        if r["Contract"] == "TXO":
+            who_ = "inst" if r["TypeOfTraders"] == "1" or "特定" in r["TypeOfTraders"] else "all"
+            side = "call" if r["CallPut"].upper() in ("買權", "CALL", "C") else "put"
+            raw.setdefault(iso(r["Date"]), {}).setdefault(r["SettlementMonth"], {}).setdefault(who_, {})[side] = [
+                num(r[k]) for k in ("Top5Buy", "Top5Sell", "Top10Buy", "Top10Sell", "OIOfMarket")]
+    out = {}
+    for d, months in raw.items():
+        # 666666 是所有週選合計，999999 是全部月份合計，其餘是各月份；月選取最近月
+        near = min((m for m in months if re.fullmatch(r"20\d{4}", m)), default=None)
+        picked = {"week": months.get("666666"), "month": months.get(near), "all": months.get("999999")}
+        out[d] = {**{k: v for k, v in picked.items() if v}, "code": near, "codes": sorted(months)}
     return out
 
 
@@ -482,7 +505,8 @@ def update_day(d, intraday):
 def update_derivatives(trading):
     """期貨與選擇權。開放資料只有最新交易日，所以從第一次執行那天開始逐日累積。"""
     parts = {}
-    for key, fn in (("tx", fetch_tx), ("inst", fetch_fut_inst), ("opt", fetch_opt_inst), ("pc", fetch_pc)):
+    for key, fn in (("tx", fetch_tx), ("inst", fetch_fut_inst), ("opt", fetch_opt_inst), ("pc", fetch_pc),
+                    ("large", fetch_large)):
         for d, value in (attempt(f"期交所 {key}", fn) or {}).items():
             parts.setdefault(d, {})[key] = value
     chains = attempt("期交所 chain", fetch_chain) or {}
@@ -519,46 +543,51 @@ def who(r):
 
 
 def fetch_futures_history(start, end):
-    """只留網頁要畫的數字：主力月份行情，以及三大法人的淨未平倉口數"""
+    """只留網頁要畫的數字：主力月份行情、各月份未平倉、三大法人部位"""
     out = {}
     for r in finmind("TaiwanFuturesDaily", "TX", start, end):
-        if r["trading_session"] == "position" and re.fullmatch(r"\d{6}", str(r["contract_date"])):
+        month = str(r["contract_date"])
+        if r["trading_session"] == "position" and re.fullmatch(r"\d{6}", month):
             day = out.setdefault(r["date"], {})
+            day.setdefault("months", {})[month] = r["open_interest"]
             if r["close"] and (not day.get("tx") or r["open_interest"] > day["tx"][4]):  # 未平倉最多的是主力月
-                day["tx"] = [str(r["contract_date"]), r["close"], r["spread"], r["volume"], r["open_interest"]]
+                day["tx"] = [month, r["close"], r["spread"], r["volume"], r["open_interest"]]
     for r in finmind("TaiwanFuturesInstitutionalInvestors", "TX", start, end):
         out.setdefault(r["date"], {}).setdefault("inst", {})[who(r)] = net_oi(r)
     for r in finmind("TaiwanOptionInstitutionalInvestors", "TXO", start, end):
         side = "call" if "買權" in r.values() or "call" in r.values() else "put"
-        out.setdefault(r["date"], {}).setdefault("opt", {}).setdefault(who(r), {})[side] = net_oi(r)
+        out.setdefault(r["date"], {}).setdefault("opt", {}).setdefault(who(r), {})[side] = [
+            r["long_open_interest_balance_volume"], r["short_open_interest_balance_volume"],
+            r["long_open_interest_balance_amount"], r["short_open_interest_balance_amount"]]
     return out
 
 
 def update_futures_history(files, today):
-    """期貨歷史。第一次補兩年，之後只補最近幾天；期交所有公布的日子以期交所為準。"""
+    """期貨與選擇權的每日紀錄。第一次補齊，之後只補最近幾天；期交所有公布的日子以期交所為準。"""
     old = load(DATA / "futures.json", {})
+    if old.get("version") != FUTURES_VERSION:
+        old = {}
     rows = {r["date"]: r for r in old.get("rows", [])}
     first = today - timedelta(days=FUTURES_DAYS)
     start = date.fromisoformat(max(rows)) - timedelta(days=10) if old.get("complete") else first
-    ok = True
-    while start <= today:
-        end = min(start + timedelta(days=364), today)
-        found = attempt(f"期貨歷史 {start}", fetch_futures_history, start.isoformat(), end.isoformat())
-        ok = ok and found is not None
-        for d, value in (found or {}).items():
-            rows[d] = {**rows.get(d, {}), **value, "date": d}
-        start = end + timedelta(days=1)
-    for f in files[-15:]:
+    found = attempt("期貨歷史", fetch_futures_history, start.isoformat(), today.isoformat())
+    for d, value in (found or {}).items():
+        rows[d] = {**rows.get(d, {}), **value, "date": d}
+    for f in files[-FUTURES_DAYS:]:
         x = load(f, {})
         fut = x.get("fut") or {}
-        row = {k: fut[k] for k in ("inst", "opt") if fut.get(k)}
+        row = {k: fut[k] for k in ("inst", "large") if fut.get(k)}
+        if isinstance(((fut.get("opt") or {}).get("foreign") or {}).get("call"), list):
+            row["opt"] = fut["opt"]
         if fut.get("tx"):
             m = max(fut["tx"], key=lambda r: r[5] or 0)
             row["tx"] = [m[0], m[1], m[2], m[3], m[5]]
+            row["months"] = {r[0]: r[5] for r in fut["tx"]}
         if row:
             rows[x["date"]] = {**rows.get(x["date"], {}), **row, "date": x["date"]}
     keep = sorted(d for d in rows if d >= first.isoformat() and rows[d].get("tx"))
-    save(DATA / "futures.json", {"complete": bool(old.get("complete") or (ok and keep)), "rows": [rows[d] for d in keep]})
+    save(DATA / "futures.json", {"version": FUTURES_VERSION, "complete": bool(old.get("complete") or (found and keep)),
+                                 "rows": [rows[d] for d in keep]})
 
 
 def summarize(files, trading):
@@ -588,9 +617,8 @@ def summarize(files, trading):
     trend = []
     for x in recent:
         fut = x.get("fut") or {}
-        front = max(fut.get("tx") or [[None] * 6], key=lambda r: r[5] or 0)
         trend.append({"date": x["date"], "inst": x.get("inst"), "margin": x.get("margin"),
-                      "tx": front[1], "fut": fut.get("inst"), "opt": fut.get("opt"), "pc": fut.get("pc")})
+                      "pc": fut.get("pc")})
     return trend
 
 
