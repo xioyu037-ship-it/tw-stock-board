@@ -12,7 +12,7 @@ const md = d => d.slice(5).replace('-', '/');
 const slash = d => d.replaceAll('-', '/');
 const diff = (a, b) => ok(a) && ok(b) ? a - b : null;
 const E = 1e8;                      // 億
-const PAGE = 10;                    // 個股排行一開始顯示幾檔
+const PAGE = 10;                    // 個股排行顯示幾檔
 const TREND = 20;                   // 趨勢圖顯示幾個交易日
 const NONE = '<p class="note">尚未取得資料，下次更新會補上。</p>';
 const getJSON = async url => {
@@ -23,8 +23,8 @@ const getJSON = async url => {
 const table = (head, rows, cls = '') => `<table class="${cls}"><thead><tr>${head.map((h, i) => `<th class="${cls && i === 1 ? 'nm' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td class="${cls && i === 1 ? 'nm' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 
 let site = null, cur = null, hist = null, stocks = [], futRows = [];
-let optUnit = 'lots', largeTab = 'week', monthTab = 'first';
-let tab = 'gain', q = '', kind = 'stock', limit = PAGE;
+let optUnit = 'lots', largeTab = 'week';
+let tab = 'value', q = '', kind = 'stock';
 const flowTab = { foreign: 'buy', trust: 'buy' };
 let fav = new Set();
 try { fav = new Set(JSON.parse(localStorage.getItem('fav') || '[]')); } catch { /* 無痕模式 */ }
@@ -296,7 +296,16 @@ function toStock(r) {
   const [code, name, vol, val, o, h, l, c, g, pe] = r;
   return { code, name, vol: vol / 1000, val: val / E, o, h, l, c, g, pe, p: ok(c) && ok(g) && c - g > 0 ? g / (c - g) * 100 : null, etf: !/^[1-9]\d{3}/.test(code) };
 }
-const TABS = [['gain', '漲幅'], ['loss', '跌幅'], ['value', '成交值'], ['vol', '成交量'], ['fav', '自選股']];
+const TABS = [['value', '成交值'], ['gain', '漲幅'], ['loss', '跌幅'], ['vol', '成交量'], ['fav', '自選股']];
+// 當日開高低收。左右兩端是跌停與漲停（±10%），中間直線是昨收
+function dayBar(s) {
+  if (![s.o, s.h, s.l, s.c, s.g].every(ok)) return '—';
+  const W = 116, base = s.c - s.g, X = v => W / 2 + Math.max(-1, Math.min(1, (v / base - 1) / .1)) * (W / 2 - 3), a = X(Math.min(s.o, s.c)), b = X(Math.max(s.o, s.c));
+  const c = s.c > s.o ? 'var(--up)' : s.c < s.o ? 'var(--down)' : 'var(--mute)';
+  return `<svg width="${W}" height="26" role="img" aria-label="開 ${f(s.o)} 高 ${f(s.h)} 低 ${f(s.l)} 收 ${f(s.c)}"><title>開 ${f(s.o)}　高 ${f(s.h)}　低 ${f(s.l)}　收 ${f(s.c)}</title><path d="M3,13H${W - 3}" stroke="var(--line)"/><path d="M${W / 2},3V23" stroke="var(--mute)"/><path d="M${X(s.l).toFixed(1)},13H${X(s.h).toFixed(1)}" stroke="${c}" stroke-width="2"/><rect x="${a.toFixed(1)}" y="7" width="${Math.max(2, b - a).toFixed(1)}" height="12" fill="${c}"/></svg>`;
+}
+// 當日走勢連到 Yahoo 股市，上市股票代號後面加 .TW
+const yahoo = code => `<a href="https://tw.stock.yahoo.com/quote/${encodeURIComponent(code)}.TW" target="_blank" rel="noopener">Yahoo 股市 ↗</a>`;
 function rank() {
   const k = q.trim().toLowerCase();
   $('tabs').innerHTML = TABS.map(t => `<button data-t="${t[0]}" aria-pressed="${t[0] === tab}">${t[1]}</button>`).join('');
@@ -310,13 +319,11 @@ function rank() {
     if (tab === 'loss') r = r.filter(s => s.p < 0);
   }
   r.sort({ gain: (a, b) => b.p - a.p, loss: (a, b) => a.p - b.p, vol: (a, b) => b.vol - a.vol }[tab] || ((a, b) => b.val - a.val));
-  $('rows').innerHTML = r.slice(0, limit).map(s => {
+  $('rows').innerHTML = r.slice(0, k || tab === 'fav' ? 50 : PAGE).map(s => {
     const c = cl(s.p), e = esc(s.code), on = fav.has(s.code), lim = !s.etf && Math.abs(s.p) >= 9.7 && Math.abs(s.p) <= 10.05;
     return `<tr><td class="name"><button class="st" data-f="${e}" aria-pressed="${on}" aria-label="自選 ${esc(s.name)}">${on ? '★' : '☆'}</button><button class="link" data-c="${e}">${esc(s.name)}<small>${e}</small></button></td>`
-      + `<td class="${c}">${f(s.c)}</td><td class="${c}">${sg(s.g)}</td><td class="${c}"><span class="${lim ? 'lim ' + c : ''}">${ok(s.p) ? sg(s.p) + '%' : '—'}</span></td><td>${f(s.vol, 0)}</td><td>${f(s.val, s.val < 1 ? 2 : 1)}</td></tr>`;
-  }).join('') || `<tr><td colspan="6" class="mute">${k ? '找不到這檔股票。本站只收上市股票與 ETF，不含上櫃。' : tab === 'fav' ? '還沒有自選股。點股票左邊的星號加入，會記在這個瀏覽器。' : '沒有符合的股票。'}</td></tr>`;
-  $('more').hidden = r.length <= limit;
-  $('more').textContent = `再顯示 50 檔（共 ${f(r.length, 0)} 檔）`;
+      + `<td class="${c}">${f(s.c)}</td><td class="${c}">${sg(s.g)}</td><td class="${c}"><span class="${lim ? 'lim ' + c : ''}">${ok(s.p) ? sg(s.p) + '%' : '—'}</span></td><td>${f(s.val, s.val < 1 ? 2 : 1)}</td><td>${f(s.vol, 0)}</td><td class="g">${dayBar(s)}</td><td class="g">${yahoo(s.code)}</td></tr>`;
+  }).join('') || `<tr><td colspan="8" class="mute">${k ? '找不到這檔股票。本站只收上市股票與 ETF，不含上櫃。' : tab === 'fav' ? '還沒有自選股。點股票左邊的星號加入，會記在這個瀏覽器。' : '沒有符合的股票。'}</td></tr>`;
 }
 
 const NAMES = [['foreign', '外資', 'teal'], ['trust', '投信', 'amber'], ['dealer', '自營商', 'pink']];
@@ -366,21 +373,12 @@ function firstDays(past) {
   });
   return out;
 }
+// 目前近月合約：第一天與現在的比較，放在台指期方框下方
 function monthFirst(past) {
-  const list = firstDays(past), now = past.at(-1), c = list.at(-1);
-  if (!c) { $('n-months').textContent = ''; $('t-months').innerHTML = NONE; return; }
-  const a = c.row.months[c.month], b = now.months?.[c.month];
-  $('n-months').innerHTML = `<b>${esc(c.month)}</b> 第一天（${md(c.row.date)}）${f(a, 0)} 口，${md(now.date)} ${f(b, 0)} 口，${col(diff(b, a), 0, ' 口')}`;
-  $('t-months').innerHTML = `<table><thead><tr><th>合約</th><th>第一天</th><th>未平倉</th><th>外資淨口數</th><th>投信淨口數</th><th>自營商淨口數</th></tr></thead><tbody>` + list.map((x, i) => {
-    const was = list[i - 1], v = x.row.inst || {}, w = was?.row.inst || {};
-    return `<tr><td>${esc(x.month)}</td><td>${x.row.date.slice(2).replaceAll('-', '/')}</td>${cell2(x.row.months[x.month], was?.row.months[was.month])}${NAMES.map(n => cell2(v[n[0]], w[n[0]])).join('')}</tr>`;
-  }).reverse().join('') + '</tbody></table>';
-}
-function monthCard(past) {
-  $('b-months').innerHTML = [['first', '每月第一天'], ['daily', '每日']].map(x => `<button data-m="${x[0]}" aria-pressed="${x[0] === monthTab}">${x[1]}</button>`).join('');
-  if (monthTab === 'first') return monthFirst(past);
-  $('n-months').textContent = '收盤後未平倉口數，括號內是比前一日增減。';
-  monthLog(past);
+  const c = firstDays(past).at(-1), now = past.at(-1);
+  if (!c || !now) { $('t-first').innerHTML = ''; return; }
+  const rows = [['未平倉', c.row.months[c.month], now.months?.[c.month]], ...NAMES.map(n => [n[1] + '淨口數', c.row.inst?.[n[0]], now.inst?.[n[0]]])];
+  $('t-first').innerHTML = `<h4>${esc(c.month)} 近月第一天比較</h4>` + table(['口數', `第一天 ${md(c.row.date)}`, md(now.date), '增減'], rows.map(r => [r[0], f(r[1], 0), f(r[2], 0), col(diff(r[2], r[1]))]));
 }
 // 各月份合約每天的未平倉口數，最新的在最上面
 function monthLog(past) {
@@ -404,8 +402,8 @@ function futures(tr) {
   } else { $('tx').innerHTML = ''; $('t-tx').innerHTML = ''; }
   const last = past.slice(-TREND), days = last.map(r => r.date);
   plot('c-tx', days, [{ name: '主力月收盤', color: 'var(--blue)', v: last.map(r => r.tx?.[1]) }], { fill: true, legend: false });
-  plot('c-fut', days, names.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: last.map(r => r.inst?.[n[0]]), unit: ' 口' })));
-  monthCard(past);
+  plot('c-fut', days, names.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: last.map(r => r.inst?.[n[0]]), unit: ' 口' })), { bars: true });
+  monthFirst(past); monthLog(past);
   const start = firstDays(past).at(-1)?.row;
   $('t-fut').innerHTML = x.inst ? table([md(cur.date), '淨口數', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => [n[1], col(x.inst[n[0]]), col(diff(x.inst[n[0]], prev.inst?.[n[0]])), col(diff(x.inst[n[0]], start?.inst?.[n[0]]))])) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') : '';
   // 沒有台指期歷史時，背景改用加權指數
@@ -475,7 +473,7 @@ async function show(d) {
   try {
     const x = await getJSON(`data/days/${d}.json`);
     if ($('day').value !== d) return;
-    cur = x; limit = PAGE;
+    cur = x;
   } catch { $('msg').hidden = false; $('msg').textContent = `讀不到 ${slash(d)} 的資料，請重新整理頁面。`; return; }
   $('msg').hidden = true;
   render();
@@ -485,9 +483,8 @@ async function show(d) {
 $('day').onchange = e => show(e.target.value);
 $('exp').onchange = chain;
 $('deriv').onclick = e => {
-  const { u, l, m } = e.target.dataset, past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
+  const { u, l } = e.target.dataset, past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
   if (u) { optUnit = u; optionTable(row, prev); $('b-opt').querySelector(`[data-u="${u}"]`).focus({ preventScroll: true }); }
-  if (m) { monthTab = m; monthCard(past); $('b-months').querySelector(`[data-m="${m}"]`).focus({ preventScroll: true }); }
   if (l) { largeTab = l; large(past, row, prev); $('b-lg').querySelector(`[data-l="${l}"]`).focus({ preventScroll: true }); }
 };
 $('market').onclick = e => {
@@ -508,10 +505,9 @@ $('market').onclick = e => {
   if (z === 'new') v.off -= Math.round(n / 2);
   charts.get($('c-' + k))?.();
 };
-$('kind').onchange = e => { kind = e.target.value; limit = PAGE; rank(); };
-$('q').oninput = e => { q = e.target.value; limit = PAGE; rank(); };
-$('more').onclick = () => { limit += 50; rank(); };
-$('tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; limit = PAGE; rank(); $('tabs').querySelector(`[data-t=${t}]`).focus(); } };
+$('kind').onchange = e => { kind = e.target.value; rank(); };
+$('q').oninput = e => { q = e.target.value; rank(); };
+$('tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; rank(); $('tabs').querySelector(`[data-t=${t}]`).focus(); } };
 $('inst').onclick = e => {
   const b = e.target.closest('button');
   if (b?.dataset.c) return openStock(b.dataset.c);

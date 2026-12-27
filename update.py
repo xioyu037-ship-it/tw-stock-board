@@ -340,9 +340,9 @@ def fetch_large():
                 num(r[k]) for k in ("Top5Buy", "Top5Sell", "Top10Buy", "Top10Sell", "OIOfMarket")]
     out = {}
     for d, months in raw.items():
-        # 666666 是所有週選合計，999999 是全部月份合計，其餘是各月份；月選取最近月
+        # 666666 是所有週選合計，9999 開頭是全部月份合計，其餘是各月份；月選取最近月
         near = min((m for m in months if re.fullmatch(r"20\d{4}", m)), default=None)
-        picked = {"week": months.get("666666"), "month": months.get(near), "all": months.get("999999")}
+        picked = {"week": months.get("666666"), "month": months.get(near), "all": next((v for m, v in months.items() if m.startswith("9999")), None)}
         out[d] = {**{k: v for k, v in picked.items() if v}, "code": near, "codes": sorted(months)}
     return out
 
