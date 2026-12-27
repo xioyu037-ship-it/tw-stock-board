@@ -64,7 +64,6 @@ button{cursor:pointer}:focus-visible{outline:2px solid var(--blue);outline-offse
 div.th{font-size:13px;padding:6px 8px;background:var(--head)}.th span:first-child{text-align:left}div.th span:nth-child(2){text-align:center}
 button.th{border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:0 8px;min-height:38px}#th-list button:last-child{border-bottom:0}
 button.th:hover{background:var(--head)}button.th[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 13%,var(--card));font-weight:700}
-#holders .th{grid-template-columns:112px minmax(0,1fr) 64px 74px 64px}.lv{display:flex;align-items:center;gap:8px;height:38px;font-weight:400}.lv i{height:18px;background:var(--blue);opacity:.75}
 .fl{position:relative;height:38px}.fl::before{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--mute)}
 .fl i{position:absolute;top:10px;height:18px}.fl em{position:absolute;top:0;line-height:38px;font-style:normal;font-weight:400;font-size:13px}
 .th small{color:var(--mute);font-weight:400;font-size:12px;margin-left:4px}
@@ -88,8 +87,8 @@ dialog::backdrop{background:#0008}
 .ohlc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.ohlc div{border:1px solid var(--line);border-radius:4px;padding:6px 8px}.ohlc dt{font-size:12px;color:var(--mute)}.ohlc dd{margin:0;font-size:16px}
 footer{padding:22px 0 36px;font-size:13px;color:var(--mute)}footer a{color:inherit}footer p{margin:4px 0}
 #msg{margin:14px 0 0;color:var(--mute)}
-@media(max-width:1000px){#th-card,#ho-card{grid-column:1/-1}.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}#theme .th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),#holders .th>span:nth-child(n+4),.xs{display:none}#holders .th{grid-template-columns:96px minmax(0,1fr) 56px}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1000px){#th-card{grid-column:1/-1}.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:680px){td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}#theme .th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),.xs{display:none}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
 header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:space-between}nav{order:3;flex:1 0 100%}html{scroll-padding-top:104px}.scroll .name{position:sticky;left:0;background:var(--card);max-width:42vw}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -143,11 +142,8 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="card" id="th-card"><div class="top"><h3 id="th-h"></h3><span class="mute" id="th-u"></span></div><div class="scroll" id="th-stocks"></div></div>
 </div></section>
 
-<section id="holders"><h2>大戶持股</h2><div class="grid">
-<div class="card wide"><div class="bar"><div class="tabs" id="ho-t" role="group" aria-label="大戶門檻"></div><span class="mute" id="ho-d"></span></div><div class="th mute" aria-hidden="true"><span>題材</span><span>大戶持股比例</span><span>週增減</span><span>散戶比例</span><span>週增減</span></div><div id="ho-list"></div><p class="note" id="ho-note"></p></div>
-<div class="card" id="ho-card"><div class="top"><h3 id="ho-h"></h3><span class="mute" id="ho-u"></span></div><div class="scroll" id="ho-stocks"></div></div>
-<div class="card half"><div class="top"><h3>本週大戶增加最多</h3><span class="mute">百分點</span></div><div class="scroll" id="ho-up"></div></div>
-<div class="card half"><div class="top"><h3>本週大戶減少最多</h3><span class="mute">百分點</span></div><div class="scroll" id="ho-down"></div></div>
+<section id="holders"><h2>大戶持股</h2><div class="card">
+<div class="top"><h3>本週大戶增加最多</h3><span class="mute" id="ho-d"></span></div><div class="tabs" id="ho-t" role="group" aria-label="大戶門檻"></div><div class="scroll" id="ho-up"></div><p class="note" id="ho-note"></p>
 </div></section>
 
 <section id="rank"><h2>個股排行</h2><div class="card">

@@ -69,7 +69,7 @@ function hover(svg, tip, L, step, n, x0, W, html) {
   svg.onpointerleave = () => { tip.hidden = true; guide.setAttribute('d', ''); };
 }
 /* 折線（左右雙軸）與堆疊長條。series: {name, color, v, right, digits, unit, area}；area 是墊在後面的面積圖，bar 是右軸的正負長條 */
-function plot(id, dates, series, { bars = false, zero = false, legend = true, fill = false, lf = short, rf = short, tickAt = null, name = null } = {}) {
+function plot(id, dates, series, { bars = false, zero = false, legend = true, fill = false, lf = short, rf = short, tickAt = null, name = null, lines = [] } = {}) {
   const count = Math.max(0, ...series.map(s => s.v.filter(ok).length));
   if (count < 2) return empty(id, count ? WAIT : NONE);
   mount(id, (svg, tip, W, H) => {
@@ -84,6 +84,7 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
     const right = two && scale(series.some(s => s.bar) ? [most, -most] : rv);
     const Y = (v, a) => T + (a.hi - v) / (a.hi - a.lo) * (H - T - B);
     let s = left.ticks.map(t => `<path d="M${L},${Y(t, left)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t, left) + 4}" text-anchor="end">${lf(t)}</text>`).join('');
+    s += lines.map(i => `<path d="M${X(i).toFixed(1)},${T}V${H - B}" stroke="var(--line)" stroke-width=".8"/>`).join('');
     if (right) s += right.ticks.map(t => `<text x="${W - R + 6}" y="${Y(t, right) + 4}">${rf(t)}</text>`).join('');
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 70)));
     const spots = tickAt || Array.from({ length: Math.ceil(n / every) }, (_, k) => n - 1 - k * every);
@@ -112,7 +113,7 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
         if (!pts.length) return;
         const d = pts.map(p => p.map(z => z.toFixed(1)).join(',')).join('L');
         if (fill || k.area) s += `<path d="M${pts[0][0]},${H - B}L${d}L${pts.at(-1)[0]},${H - B}Z" fill="${k.color}" opacity=".12"/>`;
-        s += `<path d="M${d}" fill="none" stroke="${k.color}" stroke-width="${k.area ? 1.3 : 2}" stroke-linejoin="round"/>`;
+        s += `<path d="M${d}" fill="none" stroke="${k.color}" stroke-width="${k.area || k.faint ? 1.3 : 2}" stroke-linejoin="round"${k.faint ? ' opacity=".45"' : ''}/>`;
       });
     }
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
@@ -253,7 +254,10 @@ function gapChart() {
   if (t === 'day') {
     // 加權指數第 m 筆是 09:00 起第 m 分鐘整點的值；第 0 筆是昨收，不使用
     const m = Array.from({ length: 270 }, (_, i) => i + 1), base = NIGHT + 540 - 525, v = m.map(i => ok(cur.txk.line[base + i - 1]) ? cur.txk.line[base + i - 1] - cur.intra.index[i] : null);
-    return plot('c-gap', m, line(v), { ...opt, tickAt: [59, 119, 179, 239], name: i => hm(541 + i) });
+    // n 分鐘平均：最近 n 分鐘價差的平均
+    const mean = n => v.map((_, i) => { const a = v.slice(i + 1 - n, i + 1); return i + 1 >= n && a.every(ok) ? a.reduce((x, y) => x + y, 0) / n : null; });
+    const avg = (n, color) => ({ name: `${n} 分鐘平均`, color: `var(--${color})`, v: mean(n), digits: 2, unit: ' 點' });
+    return plot('c-gap', m, [{ ...line(v)[0], faint: true }, avg(5, 'amber'), avg(15, 'pink')], { ...opt, legend: true, lines: Array.from({ length: 17 }, (_, k) => 14 + k * 15), tickAt: [59, 119, 179, 239], name: i => hm(541 + i) });
   }
   const show = rows.slice(-t);
   plot('c-gap', show.map(x => x[0]), line(show.map(x => x[1])), opt);
@@ -379,7 +383,7 @@ function themes() {
 
 /* ---------- 大戶持股（每週） ---------- */
 const HO_T = [[0, '400 張以上'], [1, '1000 張以上']];   // 每週檔案的欄位：0 是 400 張以上，1 是 1000 張以上，2 是 10 張以下，3 是股東人數
-let holdDates = [], hoT = 0, hoPick = null;
+let holdDates = [], hoT = 0;
 const holdFiles = new Map();
 const holdWeek = async d => {
   if (!d) return null;
@@ -391,29 +395,17 @@ async function holders() {
   const [now, old] = await Promise.all([holdWeek(d1), holdWeek(d0)]);
   if (cur.date !== day) return;
   $('ho-t').innerHTML = HO_T.map(x => `<button data-t="${x[0]}" aria-pressed="${x[0] === hoT}">${x[1]}</button>`).join('');
-  $('ho-d').textContent = now ? `${slash(d1)} 資料${old ? `，與 ${slash(d0)} 比較` : ''}` : '';
-  $('ho-h').textContent = $('ho-u').textContent = $('ho-note').textContent = $('ho-stocks').innerHTML = '';
-  if (!now || !themeData) { $('ho-list').innerHTML = $('ho-up').innerHTML = $('ho-down').innerHTML = holdDates.length && !now ? `<p class="note">大戶持股從 ${slash(holdDates[0])} 開始累積，請選之後的日期。</p>` : NONE; return; }
-  const by = new Map(stocks.map(s => [s.code, s])), gap = (c, j) => diff(now[c]?.[j], old?.[c]?.[j]);
-  const avg = a => { const v = a.filter(ok); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
-  const name = c => `<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}<small>${esc(c)}</small></button>`;
-  const list = themeData.themes.map(t => {
-    const codes = t.codes.filter(c => now[c] && by.has(c));
-    return { name: t.name, codes, big: avg(codes.map(c => now[c][hoT])), dBig: avg(codes.map(c => gap(c, hoT))), small: avg(codes.map(c => now[c][2])), dSmall: avg(codes.map(c => gap(c, 2))) };
-  }).filter(t => t.codes.length).sort((a, b) => old ? (b.dBig ?? -99) - (a.dBig ?? -99) : b.big - a.big);
-  if (!list.some(t => t.name === hoPick)) hoPick = list[0]?.name;
-  $('ho-list').innerHTML = list.map(t => `<button class="th" data-th="${esc(t.name)}" aria-pressed="${t.name === hoPick}"><span>${esc(t.name)}</span><span class="lv"><i style="width:calc((100% - 62px)*${(t.big / 100).toFixed(4)})"></i>${f(t.big)}%</span><span>${col(t.dBig, 2)}</span><span>${f(t.small)}%</span><span>${col(t.dSmall, 2)}</span></button>`).join('') || NONE;
-  $('ho-note').innerHTML = `${old ? '' : '目前只有一週的資料，下一週起會顯示增減與排行。'}數字為成分股平均，增減單位是百分點。大戶包含外資、基金與公司派，重點看每週增減。<span class="xs">散戶指持股 10 張以下。</span>現金增資或減資也會讓比例變動。`;
-  const pick = list.find(t => t.name === hoPick);
-  if (pick) {
-    $('ho-h').textContent = pick.name; $('ho-u').textContent = HO_T[hoT][1];
-    $('ho-stocks').innerHTML = table(['股票', '大戶', '週增減', '散戶', '股東人數'], pick.codes.slice().sort((a, b) => old ? (gap(b, hoT) ?? -99) - (gap(a, hoT) ?? -99) : now[b][hoT] - now[a][hoT]).map(c => [name(c), f(now[c][hoT]) + '%', col(gap(c, hoT), 2), f(now[c][2]) + '%', f(now[c][3], 0)]));
+  $('ho-d').textContent = now && old ? `${slash(d1)}，與 ${slash(d0)} 比較` : '';
+  $('ho-note').textContent = '';
+  if (!now || !old) {
+    $('ho-up').innerHTML = now ? `<p class="note">目前只有 ${slash(d1)} 一週的資料。集保公布下一週的資料後，這裡會列出大戶持股比例增加最多的 10 檔股票。</p>`
+      : holdDates.length ? `<p class="note">大戶持股從 ${slash(holdDates[0])} 開始累積，請選之後的日期。</p>` : NONE;
+    return;
   }
-  const moved = old ? stocks.filter(s => !s.etf && gap(s.code, hoT)).map(s => s.code) : [];
-  for (const [id, sign] of [['ho-up', 1], ['ho-down', -1]]) {
-    const r = moved.filter(c => gap(c, hoT) * sign > 0).sort((a, b) => (gap(b, hoT) - gap(a, hoT)) * sign).slice(0, 10);
-    $(id).innerHTML = r.length ? table(['股票', '大戶', '週增減', '散戶增減', '人數增減'], r.map(c => [name(c), f(now[c][hoT]) + '%', col(gap(c, hoT), 2), col(gap(c, 2), 2), col(gap(c, 3), 0)])) : `<p class="note">${old ? '本週沒有變動。' : '需要兩週的資料才能比較，下一週起會顯示。'}</p>`;
-  }
+  const by = new Map(stocks.map(s => [s.code, s])), gap = (c, j) => diff(now[c]?.[j], old[c]?.[j]);
+  const r = stocks.filter(s => !s.etf && gap(s.code, hoT) > 0).map(s => s.code).sort((a, b) => gap(b, hoT) - gap(a, hoT)).slice(0, PAGE);
+  $('ho-up').innerHTML = r.length ? table(['股票', '大戶', '週增減', '散戶增減', '人數增減'], r.map(c => [`<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}<small>${esc(c)}</small></button>`, f(now[c][hoT]) + '%', col(gap(c, hoT), 2), col(gap(c, 2), 2), col(gap(c, 3), 0)])) : '<p class="note">本週沒有股票的大戶持股增加。</p>';
+  $('ho-note').textContent = '增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。';
 }
 
 function toStock(r) {
@@ -653,12 +645,11 @@ $('theme').onclick = e => {
 $('holders').onclick = async e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { t, th, c } = b.dataset;
+  const { t, c } = b.dataset;
   if (c) return openStock(c);
-  if (t) hoT = +t;
-  if (th) hoPick = th;
+  hoT = +t;
   await holders();
-  [...$('holders').querySelectorAll('button')].find(x => t ? x.dataset.t === t : x.dataset.th === th)?.focus({ preventScroll: true });
+  $('ho-t').querySelector(`[data-t="${t}"]`).focus({ preventScroll: true });
 };
 $('rows').onclick = e => {
   const b = e.target.closest('button');
