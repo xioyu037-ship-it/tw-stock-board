@@ -96,9 +96,10 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 
 <section id="market"><h2>台股大盤</h2>
 <div class="grid">
-<div class="card"><div class="top"><h3>加權指數</h3><button class="sm" data-zoom="tw">放大</button></div><div class="line" id="tw"></div><div class="tabs per" id="p-tw" role="group" aria-label="加權指數圖表週期"></div><div class="ch tall" id="c-tw"></div></div>
-<div class="card"><div class="top"><h3>台指期（全日盤）</h3><button class="sm" data-zoom="txf">放大</button></div><div class="line" id="txf"></div><div class="tabs per" id="p-txf" role="group" aria-label="台指期圖表週期"></div><div class="ch tall" id="c-txf"></div></div>
-<div class="card"><div class="top"><h3>櫃買指數</h3><button class="sm" data-zoom="otc">放大</button></div><div class="line" id="otc"></div><div class="tabs per" id="p-otc" role="group" aria-label="櫃買指數圖表週期"></div><div class="ch tall" id="c-otc"></div></div>
+<div class="card half"><div class="top"><h3>加權指數</h3><button class="sm" data-zoom="tw">放大</button></div><div class="line" id="tw"></div><div class="tabs per" id="p-tw" role="group" aria-label="加權指數圖表週期"></div><div class="ch tall" id="c-tw"></div></div>
+<div class="card half"><div class="top"><h3>台指期（全日盤）</h3><button class="sm" data-zoom="txf">放大</button></div><div class="line" id="txf"></div><div class="tabs per" id="p-txf" role="group" aria-label="台指期圖表週期"></div><div class="ch tall" id="c-txf"></div></div>
+<div class="card half"><div class="top"><h3>台指期（日盤）與加權指數價差</h3><button class="sm" data-zoom="gap">放大</button></div><div class="line" id="gap"></div><div class="tabs per" id="p-gap" role="group" aria-label="價差圖表期間"></div><div class="ch tall" id="c-gap"></div></div>
+<div class="card half"><div class="top"><h3>櫃買指數</h3><button class="sm" data-zoom="otc">放大</button></div><div class="line" id="otc"></div><div class="tabs per" id="p-otc" role="group" aria-label="櫃買指數圖表週期"></div><div class="ch tall" id="c-otc"></div></div>
 </div><div class="tiles" id="tiles"></div></section>
 
 <section id="inst"><h2>三大法人</h2><div class="grid">
@@ -115,17 +116,17 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <section id="deriv"><h2>期貨與選擇權</h2><div class="grid">
 <div class="card"><div class="top"><h3>台指期</h3><span class="mute">近 20 日</span></div><div class="line" id="tx"></div><div class="ch" id="c-tx"></div><div id="t-tx"></div><div id="t-first"></div></div>
 <div class="card"><div class="top"><h3>三大法人台指期留倉</h3><span class="mute">近 20 日，淨口數</span></div><div class="ch" id="c-fut"></div><div id="t-fut"></div></div>
-<div class="card"><div class="top"><h3>各月合約未平倉口數</h3><span class="mute">每日，括號是增減</span></div><div class="log" id="t-months"></div></div>
+<div class="card"><div class="top"><h3>各月合約未平倉口數</h3></div><div class="log" id="t-months"></div></div>
 <div class="card"><div class="top"><h3>選擇權 P/C 比</h3><span class="mute">賣權 ÷ 買權，%</span></div><div class="ch" id="c-pc"></div><div id="t-pc"></div></div>
 <div class="card wide"><div class="top"><h3>選擇權支撐壓力</h3><select id="exp" aria-label="到期月份"></select></div><div id="oi-sum" class="line"></div><div class="oi" id="oi"></div><p class="note">履約價未平倉口數</p></div>
 </div>
 <h2 class="sub">三大法人選擇權多空未平倉</h2><div class="grid">
 <div class="card half"><h3>外資選擇權合成部位（口數）</h3><div class="ch" id="c-ol"></div></div>
 <div class="card half"><h3>外資選擇權合成部位（金額／千元）</h3><div class="ch" id="c-oa"></div></div>
-<div class="card full"><div class="top"><div class="tabs" id="b-opt"></div><span class="mute" id="u-opt"></span></div><div class="scroll" id="t-opt"></div><p class="note">合成多單 = 買進買權 + 賣出賣權；合成空單 = 賣出買權 + 買進賣權。括號內是比前一日增減。</p></div>
+<div class="card full"><div class="top"><div class="tabs" id="b-opt"></div><span class="mute" id="u-opt"></span></div><div class="scroll" id="t-opt"></div><p class="note">合成多單 = 買進買權 + 賣出賣權；合成空單 = 賣出買權 + 買進賣權。</p></div>
 </div>
 <h2 class="sub">大額交易人選擇權多空未平倉</h2><div class="grid">
-<div class="card full"><div class="tabs" id="b-lg"></div><div class="scroll" id="t-lg"></div><p class="note">單位是口。「特法」是特定法人，包含證券商、外資、投信等。期交所只公布最新一天，走勢從本站開始收錄那天累積。</p></div>
+<div class="card full"><div class="tabs" id="b-lg"></div><div class="scroll" id="t-lg"></div></div>
 <div class="card half"><h3 id="h-l5"></h3><div class="ch" id="c-l5"></div></div>
 <div class="card half"><h3 id="h-l10"></h3><div class="ch" id="c-l10"></div></div>
 </div></section>
@@ -135,7 +136,7 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <section id="rank"><h2>個股排行</h2><div class="card">
 <div class="bar"><div class="tabs" id="tabs"></div><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"></div>
 <div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交值（億）</th><th>成交量（張）</th><th class="g">當日高低</th><th class="g">當日走勢</th></tr></thead><tbody id="rows"></tbody></table></div>
-<p class="note">當日高低：橫線是當天最低到最高，粗的部分是開盤到收盤，中間直線是昨日收盤，左右兩端是跌停與漲停。</p></div></section>
+</div></section>
 </main>
 <footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>；期貨與選擇權歷史資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
 <dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="line" id="dp"></div><dl class="ohlc" id="do"></dl><div class="ch" id="c-stock"></div><p class="note" id="dn"></p><button id="dx" style="margin-top:10px">關閉</button></dialog>

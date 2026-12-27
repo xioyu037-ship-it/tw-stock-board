@@ -69,7 +69,7 @@ function hover(svg, tip, L, step, n, x0, W, html) {
   svg.onpointerleave = () => { tip.hidden = true; guide.setAttribute('d', ''); };
 }
 /* 折線（左右雙軸）與堆疊長條。series: {name, color, v, right, digits, unit, area}；area 是墊在後面的面積圖，bar 是右軸的正負長條 */
-function plot(id, dates, series, { bars = false, zero = false, legend = true, fill = false, lf = short, rf = short } = {}) {
+function plot(id, dates, series, { bars = false, zero = false, legend = true, fill = false, lf = short, rf = short, tickAt = null, name = null } = {}) {
   const count = Math.max(0, ...series.map(s => s.v.filter(ok).length));
   if (count < 2) return empty(id, count ? WAIT : NONE);
   mount(id, (svg, tip, W, H) => {
@@ -86,7 +86,8 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
     let s = left.ticks.map(t => `<path d="M${L},${Y(t, left)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t, left) + 4}" text-anchor="end">${lf(t)}</text>`).join('');
     if (right) s += right.ticks.map(t => `<text x="${W - R + 6}" y="${Y(t, right) + 4}">${rf(t)}</text>`).join('');
     const every = Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 70)));
-    for (let i = n - 1; i >= 0; i -= every) s += `<text x="${n > 130 ? Math.min(X(i), W - 26) : X(i)}" y="${H - 5}" text-anchor="middle">${n > 130 ? dates[i].slice(0, 7).replace('-', '/') : md(dates[i])}</text>`;
+    const spots = tickAt || Array.from({ length: Math.ceil(n / every) }, (_, k) => n - 1 - k * every);
+    for (const i of spots) s += `<text x="${n > 130 ? Math.min(X(i), W - 26) : X(i)}" y="${H - 5}" text-anchor="middle">${name ? name(i) : n > 130 ? dates[i].slice(0, 7).replace('-', '/') : md(dates[i])}</text>`;
     if (bars) {
       const w = Math.min(16, band * .68);
       dates.forEach((_, i) => {
@@ -115,7 +116,7 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
       });
     }
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, band, n, X(0), W, i => `${slash(dates[i])}<br>` + series.map(k => `<span class="dot" style="background:${k.color}"></span>${k.name} ${f(k.v[i], k.digits ?? 0)}${k.unit || ''}`).join('<br>'));
+    hover(svg, tip, L, band, n, X(0), W, i => `${name ? name(i) : slash(dates[i])}<br>` + series.map(k => `<span class="dot" style="background:${k.color}"></span>${k.name} ${f(k.v[i], k.digits ?? 0)}${k.unit || ''}`).join('<br>'));
   });
   if (legend) {
     const el = $(id);
@@ -240,6 +241,23 @@ function txNow() {
   const a = (cur.fut?.tx || []).slice().sort((x, y) => y[5] - x[5])[0];
   return a ? [a[0], a[1], a[2], a[3], a[5]] : futRows.find(r => r.date === cur.date)?.tx;
 }
+// 價差 = 台指期主力月 - 加權指數。每日用收盤價，當日用每分鐘的價格
+let gapTab = null;
+function gapChart() {
+  const idx = new Map(site.market.map(m => [m[0], m[1]])), rows = upTo(futRows).filter(x => ok(x.tx?.[1]) && idx.has(x.date)).map(x => [x.date, x.tx[1] - idx.get(x.date)]);
+  const live = cur.txk && cur.intra, T = [...(live ? [['day', '當日']] : []), ['20', '20日'], ['60', '60日'], ['120', '120日']];
+  const t = T.some(x => x[0] === gapTab) ? gapTab : T[0][0], last = rows.at(-1), was = rows.at(-2);
+  $('p-gap').innerHTML = T.map(x => `<button data-g="${x[0]}" aria-pressed="${x[0] === t}">${x[1]}</button>`).join('');
+  $('gap').innerHTML = last?.[0] === cur.date ? `<span class="big ${cl(last[1])}">${sg(last[1])}</span><span class="${cl(last[1])}">${last[1] >= 0 ? '正價差' : '逆價差'}</span>${was ? `<span class="r">前一日 ${col(was[1], 2)}</span>` : ''}` : '';
+  const line = v => [{ name: '價差', color: 'var(--blue)', v, digits: 2, unit: ' 點' }], opt = { zero: true, fill: false, legend: false };
+  if (t === 'day') {
+    // 加權指數第 m 筆是 09:00 起第 m 分鐘整點的值；第 0 筆是昨收，不使用
+    const m = Array.from({ length: 270 }, (_, i) => i + 1), base = NIGHT + 540 - 525, v = m.map(i => ok(cur.txk.line[base + i - 1]) ? cur.txk.line[base + i - 1] - cur.intra.index[i] : null);
+    return plot('c-gap', m, line(v), { ...opt, tickAt: [59, 119, 179, 239], name: i => hm(541 + i) });
+  }
+  const show = rows.slice(-t);
+  plot('c-gap', show.map(x => x[0]), line(show.map(x => x[1])), opt);
+}
 async function drawIndex(key) {
   const p = period[key], id = 'c-' + key;
   $('p-' + key).innerHTML = PERIODS[key].map(x => `<button data-k="${key}" data-p="${x[0]}" aria-pressed="${x[0] === p}">${x[1]}</button>`).join('');
@@ -270,7 +288,7 @@ function market(tr) {
   const t = cur.taiex, b = cur.breadth, i = cur.inst, g = cur.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
   view.tw.off = view.otc.off = view.txf.off = 0;
-  drawIndex('tw'); drawIndex('otc'); drawIndex('txf');
+  drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart();
   const x = txNow();
   $('txf').innerHTML = x ? headline(x[1], x[2], `<span class="r">${esc(x[0])}</span>`, 0) : '';
   const last = upTo(site.otc || []).at(-1);
@@ -516,7 +534,8 @@ $('deriv').onclick = e => {
 $('market').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { k, p, z, zoom } = b.dataset;
+  const { k, p, z, zoom, g } = b.dataset;
+  if (g) { gapTab = g; gapChart(); $('p-gap').querySelector(`[data-g="${g}"]`).focus({ preventScroll: true }); return; }
   if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); b.textContent = on ? '縮小' : '放大'; return; }
   if (p) {
     period[k] = p; view[k] = {};
