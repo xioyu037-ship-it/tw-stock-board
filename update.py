@@ -40,6 +40,7 @@ INTRADAY_DAYS = 20   # 回補幾天的分時走勢與分 K
 KLINE_MONTHS = 24    # 日 K 回補幾個月
 FUTURES_DAYS = 400   # 期貨與選擇權的每日紀錄保留幾天（日曆天），約 13 個月份合約
 FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會重新整理
+STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日，20 日平均線要往前多算 19 天
 KEEP_WEEKS = 104     # 大戶持股保留幾週
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
@@ -661,6 +662,45 @@ def update_atm(trading):
                                 and "atm" in load(DAYS / f"{d}.json", {})})
 
 
+def straddles(d, index, settle):
+    """某一天的價平和，週三和週五到期的合約分開：{"W": [到期月份, 履約價, 價平和], "F": [...]}
+
+    各取最近一個還沒到期的合約，月選在第三個週三到期，算在週三。用結算價，沒有成交的履約價也有數字。
+    """
+    out = {}
+    for kind in "WF":
+        months = [m for m in settle if ("F" if m[6:7] == "F" else "W") == kind and expiry(m) > d]
+        for m in sorted(months, key=expiry)[:1]:
+            k = {s: v for s, v in settle[m].items() if v[0] and v[1]}
+            if k:
+                s = min(k, key=lambda x: (abs(float(x) - index), float(x)))
+                if abs(float(s) / index - 1) < .02:
+                    out[kind] = [m, num(s), round(sum(k[s]), 2)]
+    return out
+
+
+def update_straddle(market):
+    """價平和每日歷史。最新一天用期交所，之前的用 FinMind 補，只存算好的價平和。"""
+    path = DATA / "straddle.json"
+    old = load(path, {})
+    rows, days = dict(old), sorted(market)[-STRADDLE_DAYS:]
+    for d, months in (attempt("期交所 選擇權報價", fetch_option_quotes) or {}).items():
+        if d in market:
+            rows[d] = straddles(d, market[d][1], {m: {s: [x and (x[4] or x[3]) for x in q] for s, q in k.items()}
+                                                  for m, k in months.items()})
+    for d in reversed(days):
+        # 最新一天只等期交所
+        if d in rows or d == days[-1]:
+            continue
+        got = attempt(f"{d} 價平和歷史", fetch_old_settle, d)
+        if not got:
+            break
+        rows[d] = straddles(d, market[d][1], got)
+    if rows != old:
+        save(path, {d: rows[d] for d in sorted(rows)[-KEEP_DAYS:]})
+        log(f"  價平和歷史共 {len(rows)} 天")
+
+
 def build_option_ticks(rows, targets):
     """逐筆成交整理成每分鐘最後成交價，只留 targets 裡的 (到期月份, 履約價)。
 
@@ -1103,6 +1143,8 @@ def main():
     log("期貨與選擇權")
     update_derivatives(sorted(market))
     update_atm(sorted(market))
+    log("價平和歷史")
+    update_straddle(market)
 
     log("櫃買指數")
     otc = {r[0]: r for r in old.get("otc", [])}

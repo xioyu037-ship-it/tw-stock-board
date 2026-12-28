@@ -614,14 +614,25 @@ function futures(tr) {
   optionTable(); large();
 
   expiries('exp', having(d => d.chain)?.chain); chain();
-  expiries('exp2', having(d => d.atm)?.atm); atm();
+  if (!atmPick) atmExp = null;
+  atmMonths(); atm();
 }
 // 到期月份選單，預設最近一個還沒到期的
-function expiries(id, data) {
-  const months = Object.keys(data || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= today.date).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $(id), keep = sel.value;
+const kindOf = m => m[6] === 'F' ? 'F' : 'W';   // 週三或週五到期。月選在第三個週三到期，算在週三
+const KINDS = [['W', '週三到期'], ['F', '週五到期']];
+let atmExp = null, atmPick = false, straddle = {};   // atmPick：使用者自己選過週三或週五
+function atmMonths() {
+  const d = having(x => x.atm) || today, data = d.atm || {}, live = Object.keys(data).map(m => [m, expiry(m)]).filter(m => m[1] >= d.date).sort((a, b) => a[1] < b[1] ? -1 : 1);
+  atmExp ||= kindOf((live.find(m => m[1] > d.date) || live[0] || ['202612W1'])[0]);
+  $('g-exp2').innerHTML = live.length ? KINDS.map(k => `<button data-kind="${k[0]}" aria-pressed="${k[0] === atmExp}">${k[1]}</button>`).join('') : '';
+  expiries('exp2', Object.fromEntries(Object.entries(data).filter(x => kindOf(x[0]) === atmExp)), d.date);
+}
+// day：以哪一天判斷是否到期
+function expiries(id, data, day = today.date) {
+  const months = Object.keys(data || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= day).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $(id), keep = sel.value;
   sel.hidden = !months.length;
   sel.innerHTML = months.map(m => `<option value="${esc(m[0])}">${esc(m[0])}（約 ${md(m[1])} 到期）</option>`).join('');
-  const next = months.find(m => m[1] > cur.date) || months[0];
+  const next = months.find(m => m[1] > day) || months[0];
   if (next) sel.value = months.some(m => m[0] === keep) ? keep : next[0];
 }
 /* 價平選擇權：q 是 [買權, 賣權]，每邊 [開, 高, 低, 收, 結算, 量, 未平倉, 漲跌]；t 是每分鐘成交 [第幾分鐘, 價格, 口數] */
@@ -629,7 +640,7 @@ let atmTab = 'day';
 function atm() {
   const m = $('exp2').value;
   withDay(d => d.atm, [headOf('t-atm')], drawAtm);
-  withDay(d => d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
+  withDay(d => atmTab === 'daily' ? d.atm : d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
 }
 function drawAtm() {
   const x = cur.atm?.[$('exp2').value];
@@ -641,12 +652,21 @@ function drawAtm() {
   $('t-atm').innerHTML = table(['', '<span class="up">買權 Call</span>', '<span class="down">賣權 Put</span>'], [row('收盤', 3, v => `<b>${px(v)}</b>`), row('漲跌', 7, v => col(v, v % 1 ? 1 : 0)), row('開盤', 0, px), row('最高', 1, px), row('最低', 2, px), row('結算價', 4, px), row('成交量（口）', 5, n), row('未平倉（口）', 6, n)]);
 }
 function drawAtmLine() {
-  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤']];
-  $('p-atm').innerHTML = '';
+  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤'], ['daily', '每日']], name = KINDS.find(k => k[0] === atmExp)?.[1];
+  $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
+  // 每天的價平和 [日期, 到期月份, 履約價, 價平和, 20 日平均]
+  const hist = Object.keys(straddle).sort().filter(d => d <= cur.date && straddle[d][atmExp]).map(d => [d, ...straddle[d][atmExp]]);
+  hist.forEach((r, i) => { const w = hist.slice(Math.max(0, i - 19), i + 1); r.push(w.length === 20 ? w.reduce((a, b) => a + b[3], 0) / 20 : null); });
+  if (atmTab === 'daily') {
+    $('atm-k').textContent = `${name}，結算價`;
+    const show = hist.slice(-40);
+    return plot('c-atm', show.map(r => r[0]), [{ name: '價平和', color: 'var(--blue)', v: show.map(r => r[3]), digits: 1, unit: ' 點' }, { name: '20 日平均', color: 'var(--pink)', v: show.map(r => r[4]), digits: 1, unit: ' 點' }]);
+  }
   $('atm-k').textContent = x ? `${$('exp2').value}　${x.k}` : '';
+  // 只有當天最近到期的那個合約才能跟 20 日平均比
+  const same = hist.at(-1), avg = same?.[0] === cur.date && same[1] === $('exp2').value ? same[4] : null;
   if (!x?.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
   if (!x.t[0].length && !x.t[1].length) return empty('c-atm', '<p class="note">這一檔當天沒有成交。</p>');
-  $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
   const from = atmTab === 'day' ? NIGHT : 0, n = NIGHT + 300 - from, slots = Array.from({ length: n }, (_, i) => from + i);
   // 沒有成交的分鐘沿用上一筆成交價。價平和要買權和賣權都成交過才算得出來
   const line = side => { const at = new Map(side.map(r => [r[0], r[1]])); let last = null; return slots.map(i => last = at.get(i) ?? last); };
@@ -656,7 +676,7 @@ function drawAtmLine() {
   const w = from ? 1 : 5, vol = [0, 1].map(k => { const a = Array(Math.ceil(n / w)).fill(0); x.t[k].forEach(r => { if (r[0] >= from) a[Math.floor((r[0] - from) / w)] += r[2]; }); return a; });
   const marks = (from ? [[15, '09:00'], [75, '10:00'], [135, '11:00'], [195, '12:00'], [255, '13:00']] : TX_DAY.marks);
   mount('c-atm', (svg, tip, W, H) => {
-    const L = 48, R = 12, T = 10, B = 22, H1 = (H - B) * .7, V0 = H1 + 18, V1 = H - B, step = (W - L - R) / (n - 1), X = i => L + i * step, a = scale(sum), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
+    const L = 48, R = 12, T = 10, B = 22, H1 = (H - B) * .7, V0 = H1 + 18, V1 = H - B, step = (W - L - R) / (n - 1), X = i => L + i * step, a = scale([...sum, avg]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
     const vm = Math.max(...vol[0].map((v, i) => v + vol[1][i]), 1), VY = v => V1 - v / vm * (V1 - V0);
     let s = a.ticks.map(t => `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${f(t, 0)}</text>`).join(''), lastX = -99;
     marks.forEach(([i, t]) => { s += `<path d="M${X(i)},${T}V${V1}" stroke="var(${!from && i === NIGHT ? '--mute' : '--line'})"/>`; if (X(i) - lastX > 40) { s += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${t}</text>`; lastX = X(i); } });
@@ -664,11 +684,12 @@ function drawAtmLine() {
     const wide = Math.max(1, step * w * .7), at = i => X(Math.min(n - 1, i * w + (w - 1) / 2)).toFixed(1);
     s += `<path d="${vol[0].map((v, i) => v ? `M${at(i)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--up)" stroke-width="${wide}"/><path d="${vol[1].map((v, i) => v ? `M${at(i)},${VY(vol[0][i]).toFixed(1)}V${VY(vol[0][i] + v).toFixed(1)}` : '').join('')}" stroke="var(--down)" stroke-width="${wide}"/>`;
     s += `<path d="M${sum.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round"/>`;
+    if (ok(avg)) s += `<path d="M${L},${Y(avg).toFixed(1)}H${W - R}" stroke="var(--pink)" stroke-width="1.8" stroke-dasharray="6 4"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
     hover(svg, tip, L, step, n, L, W, i => { const k = Math.floor(i / w); return `${TX_DAY.time(slots[i])}<br>價平和 ${pt(sum[i])} 點<br>買權 ${pt(c[i])}　賣權 ${pt(p[i])}<br>${w > 1 ? `${w} 分鐘` : ''}成交 買權 ${f(vol[0][k], 0)} 口　賣權 ${f(vol[1][k], 0)} 口`; });
   });
   const real = sum.filter(ok);
-  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span><span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
+  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span>${ok(avg) ? `<span><span class="dot" style="background:var(--pink)"></span>${name.slice(0, 2)} 20 日平均 ${f(avg, 0)}</span>` : ''}<span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
 }
 // 由契約代碼推算到期日：無代碼是第三個週三，W 是第幾個週三，F 是第幾個週五
 function expiry(m) {
@@ -739,7 +760,8 @@ $('day').onchange = e => show(e.target.value);
 $('exp').onchange = chain;
 $('exp2').onchange = atm;
 $('deriv').onclick = e => {
-  const { u, l, atm: at } = e.target.dataset;
+  const { u, l, atm: at, kind: kd } = e.target.dataset;
+  if (kd) { atmExp = kd; atmPick = true; atmMonths(); atm(); $('g-exp2').querySelector(`[data-kind="${kd}"]`).focus({ preventScroll: true }); return; }
   if (at) { atmTab = at; atm(); $('p-atm').querySelector(`[data-atm="${at}"]`).focus({ preventScroll: true }); return; }
   if (u) { optUnit = u; optionTable(); $('b-opt').querySelector(`[data-u="${u}"]`).focus({ preventScroll: true }); }
   if (l) { largeTab = l; large(); $('b-lg').querySelector(`[data-l="${l}"]`).focus({ preventScroll: true }); }
@@ -814,6 +836,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   }
   try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { themeData = await getJSON('data/themes.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { straddle = await getJSON('data/straddle.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { holdDates = (await getJSON('data/holders.json')).dates; } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
   $('fa').textContent = `最後更新：${site.updated}。`;
