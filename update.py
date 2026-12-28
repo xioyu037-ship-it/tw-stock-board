@@ -404,6 +404,25 @@ def zip_ticks(path):
                 yield r[c[0]], r[c[2]], r[c[3]], r[c[4]], r[c[5]]
 
 
+def zip_head(path):
+    """壓縮檔裡 CSV 的欄位名稱，用來分辨是期貨還是選擇權"""
+    with zipfile.ZipFile(path) as z, z.open(z.namelist()[0]) as f:
+        return [h.strip() for h in next(csv.reader(io.TextIOWrapper(f, encoding="cp950", errors="replace")))]
+
+
+def zip_option_ticks(path):
+    """自己從期交所網站下載的選擇權每筆成交 CSV 壓縮檔"""
+    head = zip_head(path)
+    find = lambda name: next(i for i, h in enumerate(head) if h.replace(" ", "").startswith(name))
+    c = [find(k) for k in ("成交日期", "商品代號", "到期月份", "履約價格", "買賣權別", "成交時間", "成交價格", "成交數量")]
+    with zipfile.ZipFile(path) as z, z.open(z.namelist()[0]) as f:
+        rows = csv.reader(io.TextIOWrapper(f, encoding="cp950", errors="replace"))
+        next(rows)
+        for r in rows:
+            if len(r) > max(c) and r[c[1]].strip() == "TXO":
+                yield tuple(r[i] for i in (c[0], *c[2:]))
+
+
 def build_ticks(rows):
     """逐筆成交整理成全日盤（夜盤＋日盤）的每分鐘走勢與 5 分 K。成交量單位是口。"""
     months, trading_day = {}, ""
@@ -462,8 +481,11 @@ def save_ticks(found):
 def update_ticks(files):
     # 手動下載的檔案：放在 repository 最上層或 import 資料夾，檔名是 Daily_2026_12_24.zip
     root = Path(__file__).resolve().parent
-    for z in sorted([*root.glob("Daily_*.zip"), *root.glob("import/Daily_*.zip")]):
+    for z in sorted([*root.glob("*Daily_*.zip"), *root.glob("import/*Daily_*.zip")]):
         d = "-".join(re.findall(r"\d+", z.stem)[:3])
+        if any(h.startswith("履約價格") for h in attempt(f"讀取 {z.name}", zip_head, z) or []):
+            save_option_ticks(DAYS / f"{d}.json", lambda p=z: zip_option_ticks(p), f"匯入 {z.name}")
+            continue
         if not load(DAYS / f"{d}.json", {}).get("txk"):
             found = attempt(f"匯入 {z.name}", lambda p: build_ticks(zip_ticks(p)), z)
             if found:
@@ -643,6 +665,7 @@ def build_option_ticks(rows, targets):
     """逐筆成交整理成每分鐘最後成交價，只留 targets 裡的 (到期月份, 履約價)。
 
     傳回 (交易日, {到期月份: [買權, 賣權]})，每邊是 [[全日盤第幾分鐘, 價格, 口數], ...]，沒有成交的分鐘不列。
+    來源把每筆成交的買方和賣方各列一次，所以口數要除以 2。
     """
     found, trading_day = {}, ""
     for day, month, strike, side, when, price, volume in rows:
@@ -657,7 +680,7 @@ def build_option_ticks(rows, targets):
             bar[0], bar[1] = price, bar[1] + (num(volume) or 0)
     if not trading_day:
         raise NoData("日盤還沒有公布")
-    return trading_day, {m: [[[s, p, round(v)] for s, (p, v) in sorted(side.items())] for side in found.get(m, [{}, {}])]
+    return trading_day, {m: [[[s, p, round(v / 2)] for s, (p, v) in sorted(side.items())] for side in found.get(m, [{}, {}])]
                          for m in targets}
 
 
@@ -671,24 +694,27 @@ def openapi_option_ticks():
                    x["TradePrice"], x["Volume(BorS)"])
 
 
-def update_option_ticks(files):
-    """補上最新交易日價平選擇權的當日走勢。檔案很大，已經有了就不下載。"""
-    if not files:
-        return
-    day = load(files[-1], {})
+def save_option_ticks(path, source, label):
+    """補上某一天價平選擇權的當日走勢。檔案很大，已經有了就不讀取。"""
+    day = load(path, {})
     targets = {m: a["k"] for m, a in (day.get("atm") or {}).items()}
     if not targets or all("t" in a for a in day["atm"].values()):
         return
-    found = attempt("價平選擇權走勢", lambda: build_option_ticks(openapi_option_ticks(), targets))
+    found = attempt(label, lambda: build_option_ticks(source(), targets))
     if not found:
         return
-    if found[0] != files[-1].stem:
-        log(f"  期交所目前提供的是 {found[0]}，與 {files[-1].stem} 不同，略過")
+    if found[0] != path.stem:
+        log(f"  {label}：檔案是 {found[0]}，與 {path.stem} 不同，略過")
         return
     for m, t in found[1].items():
         day["atm"][m]["t"] = t
-    save(files[-1], day)
+    save(path, day)
     log(f"  已更新 {found[0]} 價平選擇權走勢")
+
+
+def update_option_ticks(files):
+    if files:
+        save_option_ticks(files[-1], openapi_option_ticks, "價平選擇權走勢")
 
 
 def fetch_old_chain(d):

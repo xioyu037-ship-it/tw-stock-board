@@ -647,13 +647,28 @@ function drawAtmLine() {
   if (!x?.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
   if (!x.t[0].length && !x.t[1].length) return empty('c-atm', '<p class="note">這一檔當天沒有成交。</p>');
   $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
-  const from = atmTab === 'day' ? NIGHT : 0, slots = Array.from({ length: NIGHT + 300 - from }, (_, i) => from + i);
-  // 沒有成交的分鐘沿用上一筆成交價
+  const from = atmTab === 'day' ? NIGHT : 0, n = NIGHT + 300 - from, slots = Array.from({ length: n }, (_, i) => from + i);
+  // 沒有成交的分鐘沿用上一筆成交價。價平和要買權和賣權都成交過才算得出來
   const line = side => { const at = new Map(side.map(r => [r[0], r[1]])); let last = null; return slots.map(i => last = at.get(i) ?? last); };
-  const day = i => NIGHT - from + i;
-  plot('c-atm', slots, [{ name: '買權', color: 'var(--up)', v: line(x.t[0]), digits: 1, unit: ' 點' }, { name: '賣權', color: 'var(--down)', v: line(x.t[1]), digits: 1, unit: ' 點' }], {
-    lines: from ? [] : [NIGHT], tickAt: from ? [15, 75, 135, 195, 255].map(day) : [180, 420, 660, day(0), day(195)], name: i => hm(txMinute(slots[i])),
+  const c = line(x.t[0]), p = line(x.t[1]), sum = c.map((v, i) => ok(v) && ok(p[i]) ? v + p[i] : null), pt = v => f(v, v % 1 ? 1 : 0);
+  if (!sum.some(ok)) return empty('c-atm', `<p class="note">${from ? '日盤' : '全日盤'}只有${c.some(ok) ? '買權' : p.some(ok) ? '賣權' : '零星'}成交，算不出價平和。</p>`);
+  // 成交量：日盤每分鐘一根，全日盤每 5 分鐘一根
+  const w = from ? 1 : 5, vol = [0, 1].map(k => { const a = Array(Math.ceil(n / w)).fill(0); x.t[k].forEach(r => { if (r[0] >= from) a[Math.floor((r[0] - from) / w)] += r[2]; }); return a; });
+  const marks = (from ? [[15, '09:00'], [75, '10:00'], [135, '11:00'], [195, '12:00'], [255, '13:00']] : TX_DAY.marks);
+  mount('c-atm', (svg, tip, W, H) => {
+    const L = 48, R = 12, T = 10, B = 22, H1 = (H - B) * .7, V0 = H1 + 18, V1 = H - B, step = (W - L - R) / (n - 1), X = i => L + i * step, a = scale(sum), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
+    const vm = Math.max(...vol[0].map((v, i) => v + vol[1][i]), 1), VY = v => V1 - v / vm * (V1 - V0);
+    let s = a.ticks.map(t => `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${f(t, 0)}</text>`).join(''), lastX = -99;
+    marks.forEach(([i, t]) => { s += `<path d="M${X(i)},${T}V${V1}" stroke="var(${!from && i === NIGHT ? '--mute' : '--line'})"/>`; if (X(i) - lastX > 40) { s += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${t}</text>`; lastX = X(i); } });
+    s += `<path d="M${L},${V1}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${V0 + 4}" text-anchor="end">${f(vm, 0)}口</text>`;
+    const wide = Math.max(1, step * w * .7), at = i => X(Math.min(n - 1, i * w + (w - 1) / 2)).toFixed(1);
+    s += `<path d="${vol[0].map((v, i) => v ? `M${at(i)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--up)" stroke-width="${wide}"/><path d="${vol[1].map((v, i) => v ? `M${at(i)},${VY(vol[0][i]).toFixed(1)}V${VY(vol[0][i] + v).toFixed(1)}` : '').join('')}" stroke="var(--down)" stroke-width="${wide}"/>`;
+    s += `<path d="M${sum.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round"/>`;
+    svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
+    hover(svg, tip, L, step, n, L, W, i => { const k = Math.floor(i / w); return `${TX_DAY.time(slots[i])}<br>價平和 ${pt(sum[i])} 點<br>買權 ${pt(c[i])}　賣權 ${pt(p[i])}<br>${w > 1 ? `${w} 分鐘` : ''}成交 買權 ${f(vol[0][k], 0)} 口　賣權 ${f(vol[1][k], 0)} 口`; });
   });
+  const real = sum.filter(ok);
+  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span><span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
 }
 // 由契約代碼推算到期日：無代碼是第三個週三，W 是第幾個週三，F 是第幾個週五
 function expiry(m) {
