@@ -31,18 +31,19 @@ try { fav = new Set(JSON.parse(localStorage.getItem('fav') || '[]')); } catch { 
 
 /* ---------- 還沒公布的資料先用前幾個交易日的 ---------- */
 let today = null, olds = [];          // olds 只在看最新一天時才有，由新到舊
-const NEED = [d => d.inst, d => d.flow, d => d.margin, d => d.fut?.pc, d => d.chain, d => d.atm, d => d.txk, d => Object.values(d.atm || {}).some(a => a.t)];
+const NEED = [d => d.inst, d => d.flow, d => d.margin, d => d.margin?.stats, d => d.marginOtc, d => d.fut?.pc, d => d.chain, d => d.atm, d => d.txk, d => Object.values(d.atm || {}).some(a => a.t)];
 const having = has => [today, ...olds].find(has);
-// 用「有這項資料的那一天」畫一個區塊，畫完換回來。標題旁標出不是今天的日期
+// 用「有這項資料的那一天」畫一個區塊，畫完換回來。標題旁標出資料日期
 function withDay(has, heads, draw) {
   const d = having(has) || today, keep = [cur, stocks];
   if (d !== today) { cur = d; stocks = d.stocks.map(toStock); }
   try { draw(); } finally { [cur, stocks] = keep; }
-  heads.forEach(h => mark(h, d.date));
+  heads.forEach(h => mark(h, has(d) ? d.date : null));
 }
-function mark(h, date) {
-  h.querySelector('.old')?.remove();
-  if (date && date !== today.date) h.insertAdjacentHTML('beforeend', `<span class="old">${md(date)} 資料</span>`);
+// 標出資料日期。比選擇的日期舊就用黃框（old），weekly 是每週才有一次的資料，不算舊
+function mark(h, date, weekly = false) {
+  h.querySelector('.day,.old')?.remove();
+  if (date) h.insertAdjacentHTML('beforeend', `<span class="${date === today.date || weekly ? 'day' : 'old'}">${md(date)} 資料</span>`);
 }
 const headOf = id => $(id).closest('.card').querySelector('h3');
 const lastRow = has => { const past = futRows.filter(r => r.date <= today.date); return olds.length ? past.findLast(has) : past.find(r => r.date === today.date && has(r)); };
@@ -354,6 +355,7 @@ function market(tr) {
   const t = cur.taiex, b = cur.breadth, id = having(d => d.inst), i = id?.inst, gd = having(d => d.margin), g = gd?.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
   view.tw.off = view.otc.off = view.txf.off = 0;
+  mark(headOf('tw'), cur.date);
   drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart(); amplitude('tw'); amplitude('txf');
   const td = having(txOf), x = txOf(td);
   mark(headOf('txf'), td?.date);
@@ -363,15 +365,15 @@ function market(tr) {
   mark(headOf('otc'), otcOk ? last[0] : null);
   $('otc').innerHTML = otcOk ? headline(last[1], last[2]) : '';
 
-  const front = x, pd = having(d => d.fut?.pc), pc = pd?.fut.pc, on = d => d === today ? '' : `<em class="old">${md(d.date)}</em>`;
+  const front = x, pd = having(d => d.fut?.pc), pc = pd?.fut.pc, on = d => d ? `<em class="${d === today ? 'day' : 'old'}">${md(d.date)}</em>` : '';
   $('tiles').innerHTML = [
-    ['上漲家數', `<span class="up">${f(b.up, 0)}</span>`, `漲停 ${b.upLimit}`],
-    ['下跌家數', `<span class="down">${f(b.down, 0)}</span>`, `跌停 ${b.downLimit}`],
-    ['三大法人', i ? col(i.total / E, 1, ' 億') : '—', i ? `外資 ${sg(i.foreign / E, 1)}${on(id)}` : '尚未公布'],
-    ['融資增減', g ? col((g.finAmt - g.finAmtPrev) / 1e5, 1, ' 億') : '—', g ? `餘額 ${f(g.finAmt / 1e5, 0)} 億${on(gd)}` : '尚未公布'],
-    ['台指期', front ? `<span class="${cl(front[2])}">${f(front[1], 0)}</span>` : '—', front ? `${sg(front[2], 0)} 點${on(td)}` : '尚未取得'],
-    ['P/C 未平倉比', pc ? f(pc.oi, 1) + '%' : '—', pc ? `成交量比 ${f(pc.vol, 1)}%${on(pd)}` : '尚未取得'],
-  ].map(r => `<div class="tile"><span>${r[0]}</span><b>${r[1]}</b><small class="mute">${r[2]}</small></div>`).join('');
+    ['上漲家數', `<span class="up">${f(b.up, 0)}</span>`, `漲停 ${b.upLimit}`, today],
+    ['下跌家數', `<span class="down">${f(b.down, 0)}</span>`, `跌停 ${b.downLimit}`, today],
+    ['三大法人', i ? col(i.total / E, 1, ' 億') : '—', i ? `外資 ${sg(i.foreign / E, 1)}` : '尚未公布', id],
+    ['融資增減', g ? col((g.finAmt - g.finAmtPrev) / 1e5, 1, ' 億') : '—', g ? `餘額 ${f(g.finAmt / 1e5, 0)} 億` : '尚未公布', gd],
+    ['台指期', front ? `<span class="${cl(front[2])}">${f(front[1], 0)}</span>` : '—', front ? `${sg(front[2], 0)} 點` : '尚未取得', td],
+    ['P/C 未平倉比', pc ? f(pc.oi, 1) + '%' : '—', pc ? `成交量比 ${f(pc.vol, 1)}%` : '尚未取得', pd],
+  ].map(r => `<div class="tile"><span>${r[0]}${on(r[3])}</span><b>${r[1]}</b><small class="mute">${r[2]}</small></div>`).join('');
 }
 
 function institutions() {
@@ -395,7 +397,35 @@ function drawFlows(who, j) {
   $('t-' + who).innerHTML = table(['', '股票', '收盤', '當日', '累計10日'], r.map(([c], n) => [n + 1, `<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}</button>`, f(by.get(c).c), col((cur.flow?.[c]?.[j] ?? 0) / 1000), cur.flow10 ? col((cur.flow10[c]?.[j] ?? 0) / 1000) : '—']), 'fix');
 }
 
-const margins = tr => withDay(d => d.margin, [headOf('t-mg'), headOf('t-mx')], () => drawMargins(tr));
+function margins(tr) {
+  withDay(d => d.margin, [headOf('t-mg'), headOf('t-mx')], () => drawMargins(tr));
+  withDay(d => d.margin?.stats, [headOf('t-ms')], () => creditTable('ms', cur.margin?.stats));
+  withDay(d => d.marginOtc, [headOf('t-mo')], () => creditTable('mo', cur.marginOtc?.stats));
+  withDay(d => d.margin?.stocks, [headOf('t-ml')], drawMarginList);
+}
+// 信用交易統計。每列是 [買進, 賣出, 償還, 前日餘額, 今日餘額]，依序是融資（張）、融券（張）、融資金額（仟元，顯示成億元；上櫃沒有）
+const CREDIT = ['融資（張）', '融券（張）', '融資（億元）'];
+function creditTable(id, rows) {
+  const word = (name, v, digits, unit) => `<span class="${cl(v)}">${name}${v < 0 ? '減' : '增'} <span class="big">${f(Math.abs(v), digits)}</span> ${unit}</span>`, gap = r => r[4] - r[3];
+  $(id).innerHTML = rows ? (rows[2] ? word('資', gap(rows[2]) / 1e5, 2, '億') : word('資', gap(rows[0]), 0, '張')) + word('券', gap(rows[1]), 0, '張') : '';
+  // 手機放不下 7 欄，改成直的（.upright），兩種都畫，由 CSS 決定顯示哪一個
+  const head = ['', '買進', '賣出', '償還', '前日餘額', '今日餘額', '增減'], body = (rows || []).map((r, i) => [CREDIT[i], ...r.map(v => i === 2 ? f(v / 1e5) : f(v, 0)), i === 2 ? col(gap(r) / 1e5, 2) : col(gap(r))]);
+  $('t-' + id).innerHTML = rows ? `<div class="flat">${table(head, body)}</div><div class="upright">${table(['', ...body.map(r => r[0])], head.slice(1).map((h, j) => [h, ...body.map(r => r[j + 1])]))}</div>` : id === 'mo' ? '<p class="note">上櫃資料從第一次更新後開始累積，之前的日期沒有。</p>' : NONE;
+}
+// 名單在 margin.txt。上市與上櫃要是同一天的才一起列
+let marginList = [];
+function drawMarginList() {
+  const own = cur.margin?.stocks, otc = cur.marginOtc?.stocks;
+  if (!own || !marginList.length) { $('t-ml').innerHTML = NONE; return; }
+  const by = new Map(stocks.map(s => [s.code, s]));
+  const lines = marginList.flatMap(g => [[g.name], ...g.codes.map(([c, name]) => [c, by.get(c)?.name || name, own[c] || otc?.[c]])]);
+  const html = part => `<table><thead><tr><th>股票</th><th>融資增減</th><th>融資餘額</th><th>融券增減</th><th>融券餘額</th></tr></thead><tbody>${part.map(([c, name, r]) => name === undefined ? `<tr class="gp"><td colspan="5">${esc(c)}</td></tr>`
+    : `<tr><td>${by.has(c) ? `<button class="link" data-c="${esc(c)}">${esc(name)}<small>${esc(c)}</small></button>` : `${esc(name)}<small class="mute"> ${esc(c)}</small>`}</td>${r ? `<td>${col(diff(r[0], r[1]))}</td><td>${f(r[0], 0)}</td><td>${col(diff(r[2], r[3]))}</td><td>${f(r[2], 0)}</td>` : '<td colspan="4" class="mute">沒有信用交易資料</td>'}</tr>`).join('')}</tbody></table>`;
+  // 分成兩欄。不讓組名單獨留在第一欄最後一列
+  let half = Math.ceil(lines.length / 2);
+  if (lines[half - 1].length === 1) half--;
+  $('t-ml').innerHTML = [lines.slice(0, half), lines.slice(half)].filter(x => x.length).map(html).join('');
+}
 function drawMargins(tr) {
   const d = tr.map(x => x.date), rows = (name, now, was, digits) => [name, f(now, digits), col(diff(now, was), digits), col(was ? (now / was - 1) * 100 : null, 2, '%')], head = [md(cur.date), '今日', '增減', '增減率'];
   plot('c-mg', d, [{ name: '融券張數', color: 'var(--blue)', v: tr.map(x => x.margin?.shortLots) }, { name: '融資億元', color: 'var(--up)', right: true, digits: 2, v: tr.map(x => ok(x.margin?.finAmt) ? x.margin.finAmt / 1e5 : null) }]);
@@ -447,7 +477,7 @@ function drawThemes() {
   $('th-note').innerHTML = `金額 = 買賣超股數 × 當日收盤價，為估算值。${thW === 'all' ? '三大法人 = 外資 + 投信 + 自營商（自行買賣與避險）。' : thW === 'd' ? '避險是券商因發行權證等商品而調節部位，不代表看多或看空。' : ''}${thN === 1 ? '較前日 = 當日買賣超 − 前一個交易日買賣超' : `較${before} = ${label}買賣超 − 再往前 ${thN} 個交易日的買賣超`}，正數代表資金轉強。<span class="xs">漲跌為當日成分股平均。成交比重為當日占大盤成交值，小字是與前 5 日平均的差距。</span>同一檔股票可能屬於多個題材，金額不能相加。`;
   $('th-prev').textContent = before; $('th-gap').textContent = '較' + before;
   const pick = list.find(t => t.name === thPick);
-  $('th-h').textContent = pick.name; $('th-u').textContent = `億元，${label}，${TH_W.find(x => x[0] === thW)[1]}${thW === 'd' ? `（${TH_D.find(x => x[0] === thD)[1]}）` : ''}`;
+  $('th-h').textContent = pick.name; mark($('th-h'), cur.date); $('th-u').textContent = `億元，${label}，${TH_W.find(x => x[0] === thW)[1]}${thW === 'd' ? `（${TH_D.find(x => x[0] === thD)[1]}）` : ''}`;
   const rows = pick.codes.map(c => ({ c, s: by.get(c), net: net(c), gap: diff(net(c), net(c, was)) })).filter(r => r.s).sort((a, b) => (b.net ?? -1e9) - (a.net ?? -1e9));
   $('th-stocks').innerHTML = table(['股票', '收盤', '漲跌幅', '買賣超', '較' + before], rows.map(r => [`<button class="link" data-c="${esc(r.c)}">${esc(r.s.name)}<small>${esc(r.c)}</small></button>`, f(r.s.c), col(r.s.p, 2, '%'), col(r.net, 1), col(r.gap, 1)]));
 }
@@ -466,6 +496,7 @@ async function holders() {
   const [now, old] = await Promise.all([holdWeek(d1), holdWeek(d0)]);
   if (cur.date !== day) return;
   $('ho-t').innerHTML = HO_T.map(x => `<button data-t="${x[0]}" aria-pressed="${x[0] === hoT}">${x[1]}</button>`).join('');
+  mark(headOf('ho-up'), now ? d1 : null, true);
   $('ho-d').textContent = now && old ? `${slash(d1)}，與 ${slash(d0)} 比較` : '';
   $('ho-note').textContent = '';
   if (!now || !old) {
@@ -495,6 +526,7 @@ function dayBar(s) {
 const yahoo = code => `<a href="https://tw.stock.yahoo.com/quote/${encodeURIComponent(code)}.TW" target="_blank" rel="noopener">Yahoo 股市 ↗</a>`;
 function rank() {
   const k = q.trim().toLowerCase();
+  mark($('rank').querySelector('h2'), cur.date);
   $('tabs').innerHTML = TABS.map(t => `<button data-t="${t[0]}" aria-pressed="${t[0] === tab}">${t[1]}</button>`).join('');
   let r = stocks.slice();
   // 搜尋與自選股不受類型篩選影響
@@ -528,7 +560,7 @@ function synthChart(id, rows, pick, unit) {
 const cell2 = (v, was) => `<td>${f(v, 0)}<small class="${cl(diff(v, was)) || 'mute'}">${ok(diff(v, was)) ? `(${sg(v - was, 0)})` : '&nbsp;'}</small></td>`;
 function optionTable() {
   const row = lastRow(r => r.opt) || {}, prev = futRows.findLast(r => r.date < row.date) || {};
-  mark(subOf('t-opt'), row.date);
+  [subOf('t-opt'), headOf('c-ol'), headOf('c-oa')].forEach(h => mark(h, row.date));
   const k = optUnit === 'lots' ? 0 : 2;
   $('b-opt').innerHTML = [['lots', '口數'], ['amount', '金額']].map(x => `<button data-u="${x[0]}" aria-pressed="${x[0] === optUnit}">${x[1]}</button>`).join('');
   $('u-opt').textContent = k ? '單位：千元' : '單位：口';
@@ -550,6 +582,7 @@ function large() {
     + [['call', '買權'], ['put', '賣權']].map(s => `<tr><td class="name">${s[1]}</td>${C.map(c => { const a = now[c[0]]?.[s[0]] || [], b = was?.[c[0]]?.[s[0]] || []; return cell2(a[c[1]], b[c[1]]) + cell2(a[c[1] + 1], b[c[1] + 1]); }).join('')}${cell2(now.all?.[s[0]]?.[4], was?.all?.[s[0]]?.[4])}</tr>`).join('') + '</tbody></table>';
   [['l5', '前五大', 0], ['l10', '前十大', 2]].forEach(([id, name, k]) => {
     $('h-' + id).textContent = `${name}${label}合成部位（口數）`;
+    mark($('h-' + id), row.date);
     synthChart('c-' + id, past.slice(-30), r => { const a = r.large?.[largeTab]?.all; return a?.call && a.put ? synth(a.call.slice(k, k + 2), a.put.slice(k, k + 2)) : null; }, ' 口');
   });
 }
@@ -575,6 +608,7 @@ function monthFirst(past) {
 // 各月份合約每天的未平倉口數，最新的在最上面
 function monthLog(past) {
   const rows = past.filter(r => r.months).slice(-21), show = rows.slice(-TREND);
+  mark(headOf('t-months'), show.at(-1)?.date);
   if (!show.length) { $('t-months').innerHTML = NONE; return; }
   // 還在交易的月份在前，已到期的放最後
   const live = m => ok(show.at(-1).months[m]) ? 0 : 1, months = [...new Set(show.flatMap(r => Object.keys(r.months)))].sort((a, b) => live(a) - live(b) || (a < b ? -1 : 1));
@@ -759,7 +793,7 @@ async function openStock(code) {
   if (!s) return;
   const fd = having(d => d.flow), on = fd && fd !== today ? ` ${md(fd.date)}` : '', lots = j => ok(fd?.flow[code]?.[j]) ? col(fd.flow[code][j] / 1000) : '—';
   $('dt').textContent = `${s.name} ${s.code}`;
-  $('dp').innerHTML = ok(s.p) ? headline(s.c, s.g) : `<span class="big">${f(s.c)}</span><span class="mute">當日不比價或無成交</span>`;
+  $('dp').innerHTML = ok(s.p) ? headline(s.c, s.g, `<span class="r mute">${md(day)} 收盤</span>`) : `<span class="big">${f(s.c)}</span><span class="mute">當日不比價或無成交</span>`;
   $('do').innerHTML = [['開盤', f(s.o)], ['最高', f(s.h)], ['最低', f(s.l)], ['本益比', f(s.pe)], ['成交量（張）', f(s.vol, 0)], ['成交值（億）', f(s.val)], ['外資（張）' + on, lots(0)], ['投信（張）' + on, lots(1)]].map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('');
   $('c-stock').innerHTML = ''; $('dn').textContent = '';
   $('dlg').showModal();
@@ -785,7 +819,7 @@ async function show(d) {
   render();
   const old = document.querySelector('main .old');
   $('msg').hidden = !old;
-  if (old) $('msg').textContent = `${md(d)} 還有部分資料沒公布，標有日期的區塊先顯示前一個交易日的資料，下次更新抓到後就會換掉。`;
+  if (old) $('msg').textContent = `${md(d)} 還有部分資料沒公布，黃框日期的區塊先顯示前一個交易日的資料，下次更新抓到後就會換掉。`;
 }
 
 /* ---------- 操作 ---------- */
@@ -827,6 +861,7 @@ $('inst').onclick = e => {
   if (b?.dataset.c) return openStock(b.dataset.c);
   if (b?.dataset.w) { const { w, t } = b.dataset; flowTab[w] = t; flows(w, w === 'foreign' ? 0 : 1); $('b-' + w).querySelector(`[data-t=${t}]`).focus(); }
 };
+$('margin').onclick = e => { const c = e.target.closest('button')?.dataset.c; if (c) openStock(c); };
 $('theme').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -869,6 +904,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   }
   try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { themeData = await getJSON('data/themes.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { marginList = await getJSON('data/margin-list.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { straddle = await getJSON('data/straddle.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { holdDates = (await getJSON('data/holders.json')).dates; } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
