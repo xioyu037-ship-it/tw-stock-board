@@ -401,7 +401,16 @@ function margins(tr) {
   withDay(d => d.margin, [headOf('t-mg'), headOf('t-mx')], () => drawMargins(tr));
   withDay(d => d.margin?.stats, [headOf('t-ms')], () => creditTable('ms', cur.margin?.stats));
   withDay(d => d.marginOtc, [headOf('t-mo')], () => creditTable('mo', cur.marginOtc?.stats));
-  withDay(d => d.margin?.stocks, [headOf('t-ml')], drawMarginList);
+  withDay(d => d.margin?.stocks, [$('ml-h')], drawMarginList);
+  marginTop('tse'); marginTop('otc');
+}
+function drawMargins(tr) {
+  const d = tr.map(x => x.date), rows = (name, now, was, digits) => [name, f(now, digits), col(diff(now, was), digits), col(was ? (now / was - 1) * 100 : null, 2, '%')], head = [md(cur.date), '今日', '增減', '增減率'];
+  plot('c-mg', d, [{ name: '融券張數', color: 'var(--blue)', v: tr.map(x => x.margin?.shortLots) }, { name: '融資億元', color: 'var(--up)', right: true, digits: 2, v: tr.map(x => ok(x.margin?.finAmt) ? x.margin.finAmt / 1e5 : null) }]);
+  const g = cur.margin, x = g?.exEtf;
+  $('t-mg').innerHTML = g ? table(head, [rows('融資（億元）', g.finAmt / 1e5, g.finAmtPrev / 1e5, 2), rows('融資（張）', g.finLots, g.finLotsPrev, 0), rows('融券（張）', g.shortLots, g.shortLotsPrev, 0)]) : NONE;
+  plot('c-mx', d, [{ name: '融券張數', color: 'var(--blue)', v: tr.map(x => x.margin?.exEtf?.shortLots) }, { name: '融資張數', color: 'var(--up)', right: true, v: tr.map(x => x.margin?.exEtf?.finLots) }]);
+  $('t-mx').innerHTML = x ? table(head, [rows('融資（張）', x.finLots, x.finLotsPrev, 0), rows('融券（張）', x.shortLots, x.shortLotsPrev, 0), ['券資比', f(x.shortLots / x.finLots * 100) + '%', col((x.shortLots / x.finLots - x.shortLotsPrev / x.finLotsPrev) * 100, 2, '%'), '']]) : '';
 }
 // 信用交易統計。每列是 [買進, 賣出, 償還, 前日餘額, 今日餘額]，依序是融資（張）、融券（張）、融資金額（仟元，顯示成億元；上櫃沒有）
 const CREDIT = ['融資（張）', '融券（張）', '融資（億元）'];
@@ -412,27 +421,31 @@ function creditTable(id, rows) {
   const head = ['', '買進', '賣出', '償還', '前日餘額', '今日餘額', '增減'], body = (rows || []).map((r, i) => [CREDIT[i], ...r.map(v => i === 2 ? f(v / 1e5) : f(v, 0)), i === 2 ? col(gap(r) / 1e5, 2) : col(gap(r))]);
   $('t-' + id).innerHTML = rows ? `<div class="flat">${table(head, body)}</div><div class="upright">${table(['', ...body.map(r => r[0])], head.slice(1).map((h, j) => [h, ...body.map(r => r[j + 1])]))}</div>` : id === 'mo' ? '<p class="note">上櫃資料從第一次更新後開始累積，之前的日期沒有。</p>' : NONE;
 }
-// 名單在 margin.txt。上市與上櫃要是同一天的才一起列
+// 每檔的資券增減。r 是 [融資今日, 融資前日, 融券今日, 融券前日]，foreign 是外資買賣超股數。
+// 手機放不下 6 欄，餘額改放在增減下方（.under）
+const mgHead = ['股票', '融資增減', '融資餘額', '融券增減', '融券餘額', '外資買賣超'];
+const mgRow = (code, name, r, foreign) => [stocks.some(s => s.code === code) ? `<button class="link" data-c="${esc(code)}">${esc(name)}<small>${esc(code)}</small></button>` : `<span class="nl">${esc(name)}<small>${esc(code)}</small></span>`,
+  ...(r ? [0, 2].flatMap(k => [`${col(diff(r[k], r[k + 1]))}<small class="under">${f(r[k], 0)}</small>`, f(r[k], 0)]) : ['—', '—', '—', '—']), ok(foreign) ? col(Math.round(foreign / 1000)) : '—'];
+// 前十大只排個股，不含 ETF
+const mgTab = { tse: 0, otc: 0 };   // 0 依融資增加排，2 依融券增加排
+function marginTop(who) {
+  const otc = who === 'otc', j = mgTab[who];
+  withDay(d => otc ? d.marginOtc : d.margin?.stocks, [headOf('t-top-' + who)], () => {
+    const own = (otc ? cur.marginOtc : cur.margin)?.stocks, by = new Map(stocks.map(s => [s.code, s.name])), up = c => diff(own[c][j], own[c][j + 1]);
+    $('b-top-' + who).innerHTML = [[0, '融資增加'], [2, '融券增加']].map(t => `<button data-top="${who}" data-j="${t[0]}" aria-pressed="${t[0] === j}">${t[1]}</button>`).join('');
+    if (!own) { $('t-top-' + who).innerHTML = otc ? '<p class="note">上櫃資料從 12/24 開始累積，之前的日期沒有。</p>' : NONE; return; }
+    const r = Object.keys(own).filter(c => /^[1-9]\d{3}$/.test(c) && up(c) > 0).sort((a, b) => up(b) - up(a)).slice(0, PAGE);
+    $('t-top-' + who).innerHTML = r.length ? table(mgHead, r.map(c => mgRow(c, own[c][4] || by.get(c) || '', own[c], otc ? cur.flowOtc?.[c] : cur.flow && (cur.flow[c]?.[0] ?? 0)))) : '<p class="note">這一天沒有增加的股票。</p>';
+  });
+}
+// 固定名單在 margin.txt。上市與上櫃要是同一天的才一起列
 let marginList = [];
 function drawMarginList() {
-  const own = cur.margin?.stocks, otc = cur.marginOtc?.stocks;
-  if (!own || !marginList.length) { $('t-ml').innerHTML = NONE; return; }
-  const by = new Map(stocks.map(s => [s.code, s]));
-  const lines = marginList.flatMap(g => [[g.name], ...g.codes.map(([c, name]) => [c, by.get(c)?.name || name, own[c] || otc?.[c]])]);
-  const html = part => `<table><thead><tr><th>股票</th><th>融資增減</th><th>融資餘額</th><th>融券增減</th><th>融券餘額</th></tr></thead><tbody>${part.map(([c, name, r]) => name === undefined ? `<tr class="gp"><td colspan="5">${esc(c)}</td></tr>`
-    : `<tr><td>${by.has(c) ? `<button class="link" data-c="${esc(c)}">${esc(name)}<small>${esc(c)}</small></button>` : `${esc(name)}<small class="mute"> ${esc(c)}</small>`}</td>${r ? `<td>${col(diff(r[0], r[1]))}</td><td>${f(r[0], 0)}</td><td>${col(diff(r[2], r[3]))}</td><td>${f(r[2], 0)}</td>` : '<td colspan="4" class="mute">沒有信用交易資料</td>'}</tr>`).join('')}</tbody></table>`;
-  // 分成兩欄。不讓組名單獨留在第一欄最後一列
-  let half = Math.ceil(lines.length / 2);
-  if (lines[half - 1].length === 1) half--;
-  $('t-ml').innerHTML = [lines.slice(0, half), lines.slice(half)].filter(x => x.length).map(html).join('');
-}
-function drawMargins(tr) {
-  const d = tr.map(x => x.date), rows = (name, now, was, digits) => [name, f(now, digits), col(diff(now, was), digits), col(was ? (now / was - 1) * 100 : null, 2, '%')], head = [md(cur.date), '今日', '增減', '增減率'];
-  plot('c-mg', d, [{ name: '融券張數', color: 'var(--blue)', v: tr.map(x => x.margin?.shortLots) }, { name: '融資億元', color: 'var(--up)', right: true, digits: 2, v: tr.map(x => ok(x.margin?.finAmt) ? x.margin.finAmt / 1e5 : null) }]);
-  const g = cur.margin, x = g?.exEtf;
-  $('t-mg').innerHTML = g ? table(head, [rows('融資（億元）', g.finAmt / 1e5, g.finAmtPrev / 1e5, 2), rows('融資（張）', g.finLots, g.finLotsPrev, 0), rows('融券（張）', g.shortLots, g.shortLotsPrev, 0)]) : NONE;
-  plot('c-mx', d, [{ name: '融券張數', color: 'var(--blue)', v: tr.map(x => x.margin?.exEtf?.shortLots) }, { name: '融資張數', color: 'var(--up)', right: true, v: tr.map(x => x.margin?.exEtf?.finLots) }]);
-  $('t-mx').innerHTML = x ? table(head, [rows('融資（張）', x.finLots, x.finLotsPrev, 0), rows('融券（張）', x.shortLots, x.shortLotsPrev, 0), ['券資比', f(x.shortLots / x.finLots * 100) + '%', col((x.shortLots / x.finLots - x.shortLotsPrev / x.finLotsPrev) * 100, 2, '%'), '']]) : '';
+  const own = cur.margin?.stocks, card = $('t-ml').closest('.card');
+  card.hidden = !marginList.length;
+  $('ml-h').textContent = marginList.map(g => g.name).join('、') + ' 資券增減';
+  const by = new Map(stocks.map(s => [s.code, s.name]));
+  $('t-ml').innerHTML = own ? marginList.map(g => (marginList.length > 1 ? `<h4>${esc(g.name)}</h4>` : '') + table(mgHead, g.codes.map(([c, name]) => mgRow(c, by.get(c) || name, own[c] || cur.marginOtc?.stocks[c], own[c] ? cur.flow && (cur.flow[c]?.[0] ?? 0) : cur.flowOtc?.[c])))).join('') : NONE;
 }
 
 /* ---------- 題材資金流向 ---------- */
@@ -861,7 +874,11 @@ $('inst').onclick = e => {
   if (b?.dataset.c) return openStock(b.dataset.c);
   if (b?.dataset.w) { const { w, t } = b.dataset; flowTab[w] = t; flows(w, w === 'foreign' ? 0 : 1); $('b-' + w).querySelector(`[data-t=${t}]`).focus(); }
 };
-$('margin').onclick = e => { const c = e.target.closest('button')?.dataset.c; if (c) openStock(c); };
+$('margin').onclick = e => {
+  const { c, top, j } = e.target.closest('button')?.dataset || {};
+  if (c) return openStock(c);
+  if (top) { mgTab[top] = +j; marginTop(top); $('b-top-' + top).querySelector(`[data-j="${j}"]`).focus({ preventScroll: true }); }
+};
 $('theme').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;

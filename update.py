@@ -33,7 +33,7 @@ DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
 HOLDERS = DATA / "holders"   # 每週一個檔案
 THEMES = Path(__file__).resolve().parent / "themes.txt"   # 題材名單，可以自己修改
-MARGIN_LIST = Path(__file__).resolve().parent / "margin.txt"   # 個股資券增減的名單，可以自己修改
+MARGIN_LIST = Path(__file__).resolve().parent / "margin.txt"   # 固定顯示資券增減的名單，可以自己修改
 TPE = timezone(timedelta(hours=8))
 PAUSE = 4            # 每次請求間隔秒數，太快會被暫時封鎖
 KEEP_DAYS = 250      # 保留幾個交易日的完整檔案
@@ -863,34 +863,48 @@ def fetch_otc():
     return out
 
 
-def fetch_otc_margin():
-    """上櫃融資融券，只有最新一天。官方開放資料只有每檔的張數，市場合計由每檔相加，沒有融資金額。"""
-    rows = [x for x in request(TPEX + "tpex_mainboard_margin_balance") if re.match(r"\d", text(x["SecuritiesCompanyCode"]))]
+def otc_rows(name):
+    """櫃買中心開放資料的每檔資料，只有最新一天：(日期, [每檔])"""
+    rows = [x for x in request(TPEX + name) if re.match(r"\d", text(x["SecuritiesCompanyCode"]))]
     dates = {iso(x["Date"]) for x in rows}
     if not rows:
         raise NoData("尚未公布")
     if len(dates) != 1:
-        raise ValueError(f"上櫃融資融券混有不同日期：{sorted(dates)}")
+        raise ValueError(f"{name} 混有不同日期：{sorted(dates)}")
+    return dates.pop(), rows
+
+
+def fetch_otc_flow():
+    """上櫃每檔的外資買賣超（股），不含外資自營商，跟上市的算法一致。不收權證。"""
+    d, rows = otc_rows("tpex_3insti_daily_trading")
+    key = next(k for k in rows[0] if re.sub(r"\s", "", k).endswith("(ForeignDealersexcluded)-Difference"))
+    return d, {text(x["SecuritiesCompanyCode"]): num(x[key]) for x in rows
+               if re.match(r"[1-9]\d{3}$|00", text(x["SecuritiesCompanyCode"]))}
+
+
+def fetch_otc_margin():
+    """上櫃融資融券。官方開放資料只有每檔的張數，市場合計由每檔相加，沒有融資金額。"""
+    d, rows = otc_rows("tpex_mainboard_margin_balance")
     fin = ("MarginPurchase", "MarginSales", "CashRedemption", "MarginPurchaseBalancePreviousDay", "MarginPurchaseBalance")
     short = ("ShortConvering", "ShortSale", "StockRedemption", "ShortSaleBalancePreviousDay", "ShortSaleBalance")
 
     def add(k):
         return sum(num(x[k]) or 0 for x in rows)
 
-    return dates.pop(), {"stats": [[add(k) for k in fin], [add(k) for k in short]],
+    return d, {"stats": [[add(k) for k in fin], [add(k) for k in short]],
                          "stocks": {text(x["SecuritiesCompanyCode"]): [num(x[k]) for k in (fin[4], fin[3], short[4], short[3])]
                                     + [text(x["CompanyName"])] for x in rows}}
 
 
-def update_otc_margin():
-    """上櫃融資融券存進資料所屬那一天的檔案。"""
-    d, data = fetch_otc_margin()
+def update_otc(key, fetch):
+    """上櫃資料存進它所屬那一天的檔案。"""
+    d, data = fetch()
     path = DAYS / f"{d}.json"
     day = load(path, None)
     if day is None:
         raise NoData(f"沒有收錄 {d}")
-    if day.get("marginOtc") != data:
-        day["marginOtc"] = data
+    if day.get(key) != data:
+        day[key] = data
         save(path, day)
         log(f"  已更新 {d}")
 
@@ -1132,7 +1146,7 @@ def update_futures_history(files, today):
                                  "rows": [rows[d] for d in keep]})
 
 
-def read_themes(path=THEMES):
+def read_themes(path=THEMES, required=True):
     """讀取名單，每行是「名稱: 代號 代號 …」。"""
     out = []
     for line in path.read_text(encoding="utf-8-sig").splitlines():
@@ -1144,19 +1158,19 @@ def read_themes(path=THEMES):
         if not sep or not name.strip() or not codes:
             raise ValueError(f"看不懂這一行：{line}")
         out.append({"name": name.strip(), "codes": codes})
-    if not out:
+    if not out and required:
         raise ValueError(f"{path.name} 沒有任何內容")
     return out
 
 
 def build_margin_list(recent):
-    """個股資券增減的名單，補上股票名稱。"""
+    """固定顯示資券增減的名單，補上股票名稱。"""
     names = {}
     for day in recent:
         names.update({c: v[4] for c, v in ((day.get("marginOtc") or {}).get("stocks") or {}).items()})
         names.update({s[0]: s[1] for s in day["stocks"]})
     save(DATA / "margin-list.json", [{"name": g["name"], "codes": [[c, names.get(c, "")] for c in g["codes"]]}
-                                     for g in read_themes(MARGIN_LIST)])
+                                     for g in read_themes(MARGIN_LIST, required=False)])
 
 
 def build_themes(recent):
@@ -1258,8 +1272,9 @@ def main():
     otc = {r[0]: r for r in old.get("otc", [])}
     otc.update({r[0]: r for r in attempt("櫃買指數", fetch_otc) or []})
 
-    log("上櫃融資融券")
-    attempt("上櫃融資融券", update_otc_margin)
+    log("上櫃融資融券與外資買賣超")
+    attempt("上櫃融資融券", update_otc, "marginOtc", fetch_otc_margin)
+    attempt("上櫃外資買賣超", update_otc, "flowOtc", fetch_otc_flow)
 
     files = sorted(DAYS.glob("*.json"))
     for f in files[:-KEEP_DAYS]:
