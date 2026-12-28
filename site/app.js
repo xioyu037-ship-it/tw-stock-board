@@ -653,16 +653,17 @@ function drawAtm() {
   $('t-atm').innerHTML = table(['', '<span class="up">買權 Call</span>', '<span class="down">賣權 Put</span>'], [row('收盤', 3, v => `<b>${px(v)}</b>`), row('漲跌', 7, v => col(v, v % 1 ? 1 : 0)), row('開盤', 0, px), row('最高', 1, px), row('最低', 2, px), row('結算價', 4, px), row('成交量（口）', 5, n), row('未平倉（口）', 6, n)]);
 }
 // 本週與上週的合約，每個是 [{ d: 日期, w: 星期幾, m: 到期月份, k: 履約價, v: 價平和 }, ...]
-const DOW = '日一二三四五六';
-function weekPair() {
-  const runs = [];
+const DOW = '日一二三四五六', END = 7, dow = w => w === END ? '到期日' : '週' + DOW[w];   // w 是 0-6 星期幾，7 是到期日
+function weekPair(m) {
+  const runs = new Map(), add = (d, r, w) => { if (!r) return; if (!runs.has(r[0])) runs.set(r[0], []); runs.get(r[0]).push({ d, w, m: r[0], k: r[1], v: r[2] }); };
   for (const d of Object.keys(straddle).sort()) {
-    const r = straddle[d][atmExp];
-    if (d > cur.date || !r) continue;
-    if (runs.at(-1)?.[0].m !== r[0]) runs.push([]);
-    runs.at(-1).push({ d, w: new Date(d + 'T00:00Z').getUTCDay(), m: r[0], k: r[1], v: r[2] });
+    if (d > cur.date) break;
+    add(d, straddle[d][atmExp + 'E'], END);   // 當天到期的合約
+    add(d, straddle[d][atmExp], new Date(d + 'T00:00Z').getUTCDay());
   }
-  return [runs.at(-1), runs.at(-2)];
+  // 選到的合約不在裡面（還沒輪到最近到期）就看最新的
+  const list = [...runs.values()], at = list.findIndex(r => r[0].m === m), i = at < 0 ? list.length - 1 : at;
+  return [list[i], list[i - 1]];
 }
 // 上週那一天的每分鐘成交。有才畫，第一次用到時下載，下載完重畫
 const weekFiles = new Map();
@@ -681,18 +682,18 @@ function drawAtmLine() {
   $('atm-k').textContent = x ? `${$('exp2').value}　${x.k}` : '';
   $('atm-week').innerHTML = $('t-week').innerHTML = '';
   // 只有當天最近到期的合約才有上週可以比
-  const [now, was] = weekPair(), same = now && now.at(-1).d === cur.date && now[0].m === $('exp2').value, ref = same && was?.find(r => r.w === now.at(-1).w);
+  const [now, was] = weekPair($('exp2').value), same = now && now.at(-1).d === cur.date && now[0].m === $('exp2').value, ref = same && was?.find(r => r.w === now.at(-1).w);
   if (ref) {
     const a = now.at(-1).v, g = a - ref.v;
-    $('atm-week').innerHTML = `<span>結算價 <b>${f(a, 0)}</b></span><span>上週${DOW[ref.w]} ${esc(ref.m)} <b>${f(ref.v, 0)}</b></span><span class="${cl(g)}">${sg(g, 0)} 點（${sg(g / ref.v * 100, 1)}%）</span>`;
+    $('atm-week').innerHTML = `<span>${ref.w === END ? '到期日收盤' : '每日結算價'} <b>${f(a, 0)}</b></span><span>上${dow(ref.w).replace('到期日', '週到期日')} ${esc(ref.m)} <b>${f(ref.v, 0)}</b></span><span class="${cl(g)}">${sg(g, 0)} 點（${sg(g / ref.v * 100, 1)}%）</span>`;
   }
   if (atmTab === 'week') {
     if (!now || !was) return empty('c-atm', '<p class="note">還沒有上週的合約可以比較。</p>');
     // 合約成為最近到期後的每個交易日，依星期幾對齊
-    const order = atmExp === 'F' ? [5, 1, 2, 3, 4] : [3, 4, 5, 1, 2], at = (rows, w) => rows.find(r => r.w === w)?.v ?? null;
-    $('atm-k').textContent = '結算價';
-    plot('c-atm', order, [{ name: `本週 ${now[0].m}`, color: 'var(--blue)', v: order.map(w => at(now, w)), digits: 1, unit: ' 點' }, { name: `上週 ${was[0].m}`, color: 'var(--pink)', v: order.map(w => at(was, w)), digits: 1, unit: ' 點' }], { tickAt: [0, 1, 2, 3, 4], name: i => '週' + DOW[order[i]] });
-    $('t-week').innerHTML = table(['', '本週', '上週', '增減', '增減率'], order.map(w => { const a = at(now, w), b = at(was, w); return ['週' + DOW[w], f(a, 0), f(b, 0), col(diff(a, b)), ok(a) && b ? col((a / b - 1) * 100, 1, '%') : '—']; }));
+    const order = [...(atmExp === 'F' ? [5, 1, 2, 3, 4] : [3, 4, 5, 1, 2]), END], at = (rows, w) => rows.find(r => r.w === w)?.v ?? null;
+    $('atm-k').textContent = '每日結算價，到期日用收盤價';
+    plot('c-atm', order, [{ name: `本週 ${now[0].m}`, color: 'var(--blue)', v: order.map(w => at(now, w)), digits: 1, unit: ' 點' }, { name: `上週 ${was[0].m}`, color: 'var(--pink)', v: order.map(w => at(was, w)), digits: 1, unit: ' 點' }], { zero: true, tickAt: [0, 1, 2, 3, 4, 5], name: i => dow(order[i]) });
+    $('t-week').innerHTML = table(['', '本週', '上週', '增減', '增減率'], order.map(w => { const a = at(now, w), b = at(was, w); return [dow(w), f(a, 0), f(b, 0), col(diff(a, b)), ok(a) && b ? col((a / b - 1) * 100, 1, '%') : '—']; }));
     return;
   }
   if (!x?.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
@@ -721,7 +722,7 @@ function drawAtmLine() {
     hover(svg, tip, L, step, n, L, W, i => { const k = Math.floor(i / w); return `${TX_DAY.time(slots[i])}<br>價平和 ${pt(sum[i])} 點${past ? `<br>上週同時 ${pt(past[i])} 點` : ''}<br>買權 ${pt(c[i])}　賣權 ${pt(p[i])}<br>${w > 1 ? `${w} 分鐘` : ''}成交 買權 ${f(vol[0][k], 0)} 口　賣權 ${f(vol[1][k], 0)} 口`; });
   });
   const real = sum.filter(ok);
-  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span>${ref ? `<span><span class="dot" style="background:var(--pink)"></span>上週${DOW[ref.w]} ${esc(ref.m)} ${past ? '同時' : `結算 ${f(ref.v, 0)}`}</span>` : ''}<span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
+  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span>${ref ? `<span><span class="dot" style="background:var(--pink)"></span>上${dow(ref.w).replace('到期日', '週到期日')} ${esc(ref.m)} ${past ? '同時' : f(ref.v, 0)}</span>` : ''}<span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
 }
 // 由契約代碼推算到期日：無代碼是第三個週三，W 是第幾個週三，F 是第幾個週五
 function expiry(m) {

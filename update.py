@@ -609,6 +609,16 @@ def fetch_old_settle(d):
     return out
 
 
+def fetch_old_close(d):
+    """某一天各履約價的最後成交價，格式同上"""
+    out = {}
+    for r in old_option_report(d):
+        if r["date"] == d and r["trading_session"] == "position" and num(r["close"]):
+            k = out.setdefault(text(r["contract_date"]), {}).setdefault(strike_key(r["strike_price"]), [None, None])
+            k[0 if is_call(r["call_put"]) else 1] = num(r["close"])
+    return out
+
+
 def strike_key(v):
     """履約價當成 JSON 的鍵，38050.0 和 38050 要一樣"""
     return str(num(v))
@@ -648,6 +658,8 @@ def update_atm(trading):
             if not k:
                 continue
             s = min(k, key=lambda x: (abs(float(x) - index), float(x)))
+            if last_day(month, trading) == d:   # 當天到期的，看最接近最後結算價的那一檔
+                s = final_strike({x: [side[3] for side in q] for x, q in k.items() if abs(float(x) / index - 1) < .02}) or s
             was = store.get(before, {}).get(month, {}).get(s, [None, None])
             atm[month] = {"k": num(s), "q": [q + [round(q[3] - w, 2) if q[3] is not None and w is not None else None]
                                              for q, w in zip(k[s], was)]}
@@ -662,40 +674,68 @@ def update_atm(trading):
                                 and "atm" in load(DAYS / f"{d}.json", {})})
 
 
-def straddles(d, index, settle):
-    """某一天的價平和，週三和週五到期的合約分開：{"W": [到期月份, 履約價, 價平和], "F": [...]}
+def last_day(month, trading):
+    """實際的最後交易日：到期日遇到休市，順延到下一個交易日。還不知道下一個交易日時，先傳回原本的到期日。"""
+    e = expiry(month)
+    return next((x for x in trading if x >= e), e)
 
-    各取最近一個還沒到期的合約，月選在第三個週三到期，算在週三。用結算價，沒有成交的履約價也有數字。
+
+def final_strike(quotes):
+    """到期當天時間價值歸零，買權加賣權最小的履約價就是最接近最後結算價的。quotes 是 {履約價: [買權收盤, 賣權收盤]}"""
+    k = {s: v for s, v in quotes.items() if v[0] and v[1]}
+    return min(k, key=lambda s: (sum(k[s]), float(s))) if k else None
+
+
+def straddles(d, index, settle, close, trading):
+    """某一天的價平和，週三和週五到期的合約分開，每個是 [到期月份, 履約價, 價平和]。
+
+    W、F：最近一個還沒到期的合約，用每日結算價，沒有成交的履約價也有數字。月選在第三個週三到期，算在週三。
+    WE、FE：當天到期的合約，用最後成交價，看收斂到多少。沒有到期的日子就沒有這個欄位。
     """
     out = {}
     for kind in "WF":
-        months = [m for m in settle if ("F" if m[6:7] == "F" else "W") == kind and expiry(m) > d]
-        for m in sorted(months, key=expiry)[:1]:
+        months = sorted((m for m in set(settle) | set(close) if ("F" if m[6:7] == "F" else "W") == kind), key=expiry)
+        for m in [m for m in months if last_day(m, trading) > d and m in settle][:1]:
             k = {s: v for s, v in settle[m].items() if v[0] and v[1]}
             if k:
                 s = min(k, key=lambda x: (abs(float(x) - index), float(x)))
                 if abs(float(s) / index - 1) < .02:
                     out[kind] = [m, num(s), round(sum(k[s]), 2)]
+        for m in [m for m in months if last_day(m, trading) == d]:
+            k = {s: v for s, v in close.get(m, {}).items() if abs(float(s) / index - 1) < .02}
+            s = final_strike(k)
+            out[kind + "E"] = [m, num(s), round(sum(k[s]), 2)] if s else None
     return out
+
+
+def ends(d, trading):
+    """這一天有沒有週三、週五的合約到期（依日期推算，不需要行情）"""
+    y, m = int(d[:4]), int(d[5:7])
+    codes = [f"{a}{b:02d}{x}" for a, b in ((y, m), (y - (m == 1), (m - 2) % 12 + 1)) for x in ("", *(f"{k}{n}" for k in "WF" for n in range(1, 6)))
+             if x != "W3"]
+    return {("F" if c[6:7] == "F" else "W") + "E" for c in codes if expiry(c)[:7] == f"{c[:4]}-{c[4:6]}" and last_day(c, trading) == d}
 
 
 def update_straddle(market):
     """價平和每日歷史。最新一天用期交所，之前的用 FinMind 補，只存算好的價平和。"""
     path = DATA / "straddle.json"
-    old = load(path, {})
-    rows, days = dict(old), sorted(market)[-STRADDLE_DAYS:]
+    old, trading = load(path, {}), sorted(market)
+    rows, days = dict(old), trading[-STRADDLE_DAYS:]
     for d, months in (attempt("期交所 選擇權報價", fetch_option_quotes) or {}).items():
         if d in market:
-            rows[d] = straddles(d, market[d][1], {m: {s: [x and (x[4] or x[3]) for x in q] for s, q in k.items()}
-                                                  for m, k in months.items()})
+            pick = lambda *at: {m: {s: [x and next((x[i] for i in at if x[i]), None) for x in q] for s, q in k.items()}
+                                for m, k in months.items()}
+            rows[d] = straddles(d, market[d][1], pick(4, 3), pick(3), trading)
     for d in reversed(days):
-        # 最新一天只等期交所
-        if d in rows or d == days[-1]:
+        # 已經有的不重抓，但舊版沒有存到期日的收斂值，要補一次
+        if d in rows and ends(d, trading) <= set(rows[d]):
+            continue
+        if d == days[-1]:   # 最新一天只等期交所
             continue
         got = attempt(f"{d} 價平和歷史", fetch_old_settle, d)
         if not got:
             break
-        rows[d] = straddles(d, market[d][1], got)
+        rows[d] = {**{k: None for k in ends(d, trading)}, **straddles(d, market[d][1], got, fetch_old_close(d), trading)}
     if rows != old:
         save(path, {d: rows[d] for d in sorted(rows)[-KEEP_DAYS:]})
         log(f"  價平和歷史共 {len(rows)} 天")
@@ -739,8 +779,9 @@ def save_option_ticks(path, source, label):
     day = load(path, {})
     # 網站開始存報價之前的日子，用價平和歷史裡的合約與履約價，給「與上週比」使用
     key = "atm" if day.get("atm") else "week"
-    if day and key == "week" and "week" not in day:
-        day["week"] = {m: {"k": k} for m, k, _ in load(DATA / "straddle.json", {}).get(path.stem, {}).values()}
+    if day and key == "week":
+        for m, k, _ in filter(None, load(DATA / "straddle.json", {}).get(path.stem, {}).values()):
+            day.setdefault("week", {}).setdefault(m, {"k": k})
     targets = {m: a["k"] for m, a in (day.get(key) or {}).items()}
     if not targets or all("t" in a for a in day[key].values()):
         return
