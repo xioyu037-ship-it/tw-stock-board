@@ -21,7 +21,7 @@ nav{display:flex;flex:1;overflow-x:auto;scrollbar-width:none}
 nav a{flex:none;color:inherit;text-decoration:none;padding:12px 10px}
 nav a:hover{color:var(--up)}
 h2{font-size:20px;font-weight:700;margin:26px 0 10px}
-#t-first h4{font-size:14px;margin:14px 0 6px}
+#t-fut td small{display:block;font-size:12px;line-height:1.3}#t-fut :is(th,td){padding-inline:5px}#t-fut h4,#t-first h4{font-size:14px;margin:14px 0 6px}
 h2.sub{font-size:17px;margin:20px 0 10px}
 h3{font-size:16px;font-weight:700;margin:0}
 .grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
@@ -91,7 +91,7 @@ footer{padding:22px 0 36px;font-size:13px;color:var(--mute)}footer a{color:inher
 #msg{margin:14px 0 0;color:var(--mute)}
 @media(max-width:1000px){#th-card{grid-column:1/-1}.card,.wide{grid-column:span 3}.wide,.full{grid-column:1/-1}.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:1000px){#margin .mg{font-size:14px}.mg :is(th,td):is(:nth-child(3),:nth-child(5)){display:none}.mg .under{display:block;color:var(--mute);font-size:12px;line-height:1.3}.mg td{padding-block:5px}.mg :is(.link,.nl){line-height:1.3}.mg :is(.link,.nl) small{display:block;margin-left:0;font-size:12px}}
-@media(max-width:680px){#margin .mg :is(th,td){padding-inline:3px}#margin .mg th{font-size:12px}.flat{display:none}.upright{display:block}.oi{--oi:104px}.oi small{font-size:12px;padding:0 2px;gap:3px}td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}#theme .th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),.xs{display:none}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:680px){#t-fut{font-size:14px}#t-fut :is(th,td){padding-inline:3px}#t-fut th{font-size:12px}#margin .mg :is(th,td){padding-inline:3px}#margin .mg th{font-size:12px}.flat{display:none}.upright{display:block}.oi{--oi:104px}.oi small{font-size:12px;padding:0 2px;gap:3px}td,th{padding-inline:5px}.card,.half{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.grid{gap:8px}.th{grid-template-columns:96px minmax(0,1fr) 66px;gap:5px;font-size:13px}button.th,div.th{padding-inline:4px}#theme .th>span:is(:nth-child(3),:nth-child(5),:nth-child(6)),.xs{display:none}.ohlc{grid-template-columns:repeat(2,minmax(0,1fr))}
 header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:space-between}nav{order:3;flex:1 0 100%}html{scroll-padding-top:104px}.scroll .name{position:sticky;left:0;background:var(--card);max-width:42vw}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -131,7 +131,7 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 
 <section id="deriv"><h2>期貨與選擇權</h2><div class="grid">
 <div class="card"><div class="top"><h3>台指期</h3><span class="mute">近 20 日</span></div><div class="line" id="tx"></div><div class="ch" id="c-tx"></div><div id="t-tx"></div><div id="t-first"></div></div>
-<div class="card"><div class="top"><h3>三大法人台指期留倉</h3><span class="mute">近 20 日，淨口數</span></div><div class="ch" id="c-fut"></div><div id="t-fut"></div></div>
+<div class="card"><div class="top"><h3>三大法人台指期留倉</h3><span class="mute">近 20 日，大台淨口數</span></div><div class="ch" id="c-fut"></div><div id="t-fut"></div></div>
 <div class="card"><div class="top"><h3>各月合約未平倉口數</h3></div><div class="log" id="t-months"></div></div>
 <div class="card"><div class="top"><h3>選擇權 P/C 比</h3><span class="mute">賣權 ÷ 買權，%</span></div><div class="ch" id="c-pc"></div><div id="t-pc"></div></div>
 <div class="card wide"><div class="top"><h3>選擇權支撐壓力</h3><select id="exp" aria-label="到期月份"></select></div><div id="oi-sum" class="line"></div><div class="oi" id="oi"></div><p class="note">履約價未平倉口數，括號是與前一個交易日相比的增減，虛線框是增加最多的履約價。</p></div>

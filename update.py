@@ -1118,6 +1118,15 @@ def fetch_futures_history(start, end):
     return out
 
 
+def fetch_small_futures(start, end):
+    """三大法人在小台、微台的淨未平倉口數：{日期: {"mtx": {法人: 口數}, "tmf": {法人: 口數}}}"""
+    out = {}
+    for code in ("MTX", "TMF"):
+        for r in finmind("TaiwanFuturesInstitutionalInvestors", code, start, end):
+            out.setdefault(r["date"], {}).setdefault(code.lower(), {})[who(r)] = net_oi(r)
+    return out
+
+
 def update_futures_history(files, today):
     """期貨與選擇權的每日紀錄。第一次補齊，之後只補最近幾天；期交所有公布的日子以期交所為準。"""
     old = load(DATA / "futures.json", {})
@@ -1128,6 +1137,10 @@ def update_futures_history(files, today):
     start = date.fromisoformat(max(rows)) - timedelta(days=10) if old.get("complete") else first
     found = attempt("期貨歷史", fetch_futures_history, start.isoformat(), today.isoformat())
     for d, value in (found or {}).items():
+        rows[d] = {**rows.get(d, {}), **value, "date": d}
+    # 小台、微台第一次也要補齊全部日期
+    small = date.fromisoformat(max(rows)) - timedelta(days=10) if any("tmf" in r for r in rows.values()) else first
+    for d, value in (attempt("小台與微台", fetch_small_futures, small.isoformat(), today.isoformat()) or {}).items():
         rows[d] = {**rows.get(d, {}), **value, "date": d}
     for f in files[-FUTURES_DAYS:]:
         x = load(f, {})

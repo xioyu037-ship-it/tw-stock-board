@@ -639,6 +639,14 @@ function monthLog(past) {
     return `<tr><td>${md(r.date)}</td>${months.map(m => ok(r.months[m]) ? cell2(r.months[m], was?.[m]) : '<td class="mute">—</td>').join('')}</tr>`;
   }).join('') + '</tbody></table>';
 }
+// 三大法人在大台、小台、微台的淨口數。4 口小台、20 口微台各等於 1 口大台
+function smallFutures(now, was) {
+  if (!now.mtx && !now.tmf) return '';
+  const all = (r, who) => { const a = [r.inst?.[who], r.mtx?.[who], r.tmf?.[who]]; return [...a, a.every(ok) ? Math.round(a[0] + a[1] / 4 + a[2] / 20) : null]; };
+  const cell = (v, old) => `${col(v)}<small class="mute">${ok(diff(v, old)) ? `(${sg(v - old, 0)})` : '&nbsp;'}</small>`;
+  return '<h4>大台、小台、微台淨口數</h4>' + table([md(now.date), '大台', '小台', '微台', '換算合計'], NAMES.map(n => { const a = all(now, n[0]), b = all(was, n[0]); return [n[1], ...a.map((v, i) => cell(v, b[i]))]; }))
+    + '<p class="note">換算合計 = 大台 + 小台 ÷ 4 + 微台 ÷ 20，單位是大台口數。括號是比前一日的增減。</p>';
+}
 function futures(tr) {
   const d = tr.map(r => r.date), names = NAMES, past = upTo(futRows), row = lastRow(r => r.tx) || {}, irow = lastRow(r => r.inst) || {}, prev = past.findLast(r => r.date < irow.date) || {};
   // 期交所有公布的日子用期交所資料；更早的日子用歷史資料，只有主力月份
@@ -655,7 +663,7 @@ function futures(tr) {
   monthFirst(past); monthLog(past);
   const start = firstDays(past).at(-1)?.row;
   mark(headOf('t-fut'), irow.date);
-  $('t-fut').innerHTML = inst ? table([md(irow.date), '淨口數', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => [n[1], col(inst[n[0]]), col(diff(inst[n[0]], prev.inst?.[n[0]])), col(diff(inst[n[0]], start?.inst?.[n[0]]))])) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') : '';
+  $('t-fut').innerHTML = inst ? table([md(irow.date), '大台淨口數', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => [n[1], col(inst[n[0]]), col(diff(inst[n[0]], prev.inst?.[n[0]])), col(diff(inst[n[0]], start?.inst?.[n[0]]))])) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') + smallFutures(irow, prev) : '';
   // 沒有台指期歷史時，背景改用加權指數
   const fx = new Map(futRows.map(r => [r.date, r.tx?.[1]])), own = d.every(k => ok(fx.get(k))), close = new Map(site.market.map(m => [m[0], m[1]]));
   plot('c-pc', d, [
