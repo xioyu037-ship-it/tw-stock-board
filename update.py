@@ -8,6 +8,8 @@
 import argparse
 import csv
 import functools
+import gzip
+import http.client
 import io
 import json
 import re
@@ -81,15 +83,20 @@ def request(url, parse=json.loads):
             time.sleep(wait)
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (tw-stock-board)",
-                                                       "Accept": "application/json" if parse is json.loads else "*/*"})
+                                                       "Accept": "application/json" if parse is json.loads else "*/*",
+                                                       # 失敗過一次就改要求壓縮，傳輸量小比較不會中途斷線
+                                                       "Accept-Encoding": "gzip" if attempt else "identity"})
             with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as r:
-                return parse(r.read().decode("utf-8-sig"))
+                body = r.read()
+                if body[:2] == b"\x1f\x8b":
+                    body = gzip.decompress(body)
+                return parse(body.decode("utf-8-sig"))
         except urllib.error.HTTPError as e:
             error = e
             if 400 <= e.code < 500 and e.code != 429:
                 break
             log(f"  第 {attempt + 1} 次失敗：{e}")
-        except (OSError, ValueError) as e:
+        except (OSError, EOFError, ValueError, http.client.HTTPException) as e:  # HTTPException 包含下載到一半斷線
             error = e
             log(f"  第 {attempt + 1} 次失敗：{e}")
         finally:
@@ -374,11 +381,14 @@ def stream_objects(url):
     """邊下載邊拆出 JSON 陣列裡的每個物件（bytes），不把整個檔案放進記憶體。"""
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (tw-stock-board)"})
     with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as resp:
-        rest = b""
+        rest, size, got = b"", int(resp.headers.get("Content-Length") or 0), 0
         while chunk := resp.read(1 << 20):
+            got += len(chunk)
             *parts, rest = (rest + chunk).split(b"}")
             for p in parts:
                 yield p[p.find(b"{"):] + b"}"
+        if got < size:
+            raise OSError(f"下載到一半斷線（{got} / {size}）")
 
 
 def tick_slot(hhmmss):
