@@ -29,6 +29,24 @@ const flowTab = { foreign: 'buy', trust: 'buy' };
 let fav = new Set();
 try { fav = new Set(JSON.parse(localStorage.getItem('fav') || '[]')); } catch { /* 無痕模式 */ }
 
+/* ---------- 還沒公布的資料先用前幾個交易日的 ---------- */
+let today = null, olds = [];          // olds 只在看最新一天時才有，由新到舊
+const NEED = [d => d.inst, d => d.flow, d => d.margin, d => d.fut?.pc, d => d.chain, d => d.atm, d => d.txk, d => Object.values(d.atm || {}).some(a => a.t)];
+const having = has => [today, ...olds].find(has);
+// 用「有這項資料的那一天」畫一個區塊，畫完換回來。標題旁標出不是今天的日期
+function withDay(has, heads, draw) {
+  const d = having(has) || today, keep = [cur, stocks];
+  if (d !== today) { cur = d; stocks = d.stocks.map(toStock); }
+  try { draw(); } finally { [cur, stocks] = keep; }
+  heads.forEach(h => mark(h, d.date));
+}
+function mark(h, date) {
+  h.querySelector('.old')?.remove();
+  if (date && date !== today.date) h.insertAdjacentHTML('beforeend', `<span class="old">${md(date)} 資料</span>`);
+}
+const headOf = id => $(id).closest('.card').querySelector('h3');
+const lastRow = has => { const past = futRows.filter(r => r.date <= today.date); return olds.length ? past.findLast(has) : past.find(r => r.date === today.date && has(r)); };
+
 /* ---------- 圖表 ---------- */
 const charts = new Map();
 const ro = new ResizeObserver(es => es.forEach(e => charts.get(e.target)?.()));
@@ -243,22 +261,23 @@ function candles(key, all, p) {
   el.insertAdjacentHTML('beforeend', `<div class="kbar">${MA.map(m => `<span style="color:${m[1]}">MA${m[0]}</span>`).join('')}<span class="mute">左右拖曳看更早</span><span class="r"><button class="sm" data-k="${key}" data-z="old" aria-label="往前">◀</button><button class="sm" data-k="${key}" data-z="new" aria-label="往後">▶</button><button class="sm" data-k="${key}" data-z="in" aria-label="放大 K 棒">＋</button><button class="sm" data-k="${key}" data-z="out" aria-label="縮小 K 棒">－</button></span></div>`);
 }
 // 當天台指期主力月份 [月份, 收盤, 漲跌, 日盤成交量, 未平倉]
-function txNow() {
-  const a = (cur.fut?.tx || []).slice().sort((x, y) => y[5] - x[5])[0];
-  return a ? [a[0], a[1], a[2], a[3], a[5]] : futRows.find(r => r.date === cur.date)?.tx;
+function txOf(d) {
+  const a = (d?.fut?.tx || []).slice().sort((x, y) => y[5] - x[5])[0];
+  return a ? [a[0], a[1], a[2], a[3], a[5]] : futRows.find(r => r.date === d?.date)?.tx;
 }
 // 價差 = 台指期主力月 - 加權指數。每日用收盤價，當日用每分鐘的價格
 let gapTab = null;
 function gapChart() {
   const idx = new Map(site.market.map(m => [m[0], m[1]])), rows = upTo(futRows).filter(x => ok(x.tx?.[1]) && idx.has(x.date)).map(x => [x.date, x.tx[1] - idx.get(x.date)]);
-  const live = cur.txk && cur.intra, T = [...(live ? [['day', '當日']] : []), ['20', '20日'], ['60', '60日'], ['120', '120日']];
-  const t = T.some(x => x[0] === gapTab) ? gapTab : T[0][0], last = rows.at(-1), was = rows.at(-2);
+  const live = having(d => d.txk && d.intra), T = [...(live ? [['day', live === today ? '當日' : md(live.date)]] : []), ['20', '20日'], ['60', '60日'], ['120', '120日']];
+  const t = T.some(x => x[0] === gapTab) ? gapTab : T[0][0], last = rows.at(-1), was = rows.at(-2), use = last && (last[0] === cur.date || olds.length);
+  mark(headOf('gap'), use ? last[0] : null);
   $('p-gap').innerHTML = T.map(x => `<button data-g="${x[0]}" aria-pressed="${x[0] === t}">${x[1]}</button>`).join('');
-  $('gap').innerHTML = last?.[0] === cur.date ? `<span class="big ${cl(last[1])}">${sg(last[1])}</span><span class="${cl(last[1])}">${last[1] >= 0 ? '正價差' : '逆價差'}</span>${was ? `<span class="r">前一日 ${col(was[1], 2)}</span>` : ''}` : '';
+  $('gap').innerHTML = use ? `<span class="big ${cl(last[1])}">${sg(last[1])}</span><span class="${cl(last[1])}">${last[1] >= 0 ? '正價差' : '逆價差'}</span>${was ? `<span class="r">前一日 ${col(was[1], 2)}</span>` : ''}` : '';
   const line = v => [{ name: '價差', color: 'var(--blue)', v, digits: 2, unit: ' 點' }], opt = { zero: true, fill: false, legend: false };
   if (t === 'day') {
     // 加權指數第 m 筆是 09:00 起第 m 分鐘整點的值；第 0 筆是昨收，不使用
-    const m = Array.from({ length: 270 }, (_, i) => i + 1), base = NIGHT + 540 - 525, v = m.map(i => ok(cur.txk.line[base + i - 1]) ? cur.txk.line[base + i - 1] - cur.intra.index[i] : null);
+    const m = Array.from({ length: 270 }, (_, i) => i + 1), base = NIGHT + 540 - 525, v = m.map(i => ok(live.txk.line[base + i - 1]) ? live.txk.line[base + i - 1] - live.intra.index[i] : null);
     // n 分鐘平均：最近 n 分鐘價差的平均
     const mean = n => v.map((_, i) => { const a = v.slice(i + 1 - n, i + 1); return i + 1 >= n && a.every(ok) ? a.reduce((x, y) => x + y, 0) / n : null; });
     const avg = (n, color) => ({ name: `${n} 分鐘平均`, color: `var(--${color})`, v: mean(n), digits: 2, unit: ' 點' });
@@ -273,8 +292,12 @@ async function drawIndex(key) {
   if (p === 'line') {
     const t = cur.taiex;
     if (key === 'tw' && cur.intra) return intraday(id, cur.intra, t.close - t.chg);
-    const x = key === 'txf' && txNow();
-    if (x && cur.txk) return intraday(id, { index: cur.txk.line, value: cur.txk.vol }, x[1] - x[2], TX_DAY);
+    const k = key === 'txf' && having(d => d.txk && txOf(d)), x = k && txOf(k);
+    if (x) {
+      intraday(id, { index: k.txk.line, value: k.txk.vol }, x[1] - x[2], TX_DAY);
+      if (k !== today) $(id).insertAdjacentHTML('beforeend', `<p class="note">今天的走勢還沒公布，圖是 ${md(k.date)} 的走勢。</p>`);
+      return;
+    }
     const m = key === 'txf' ? upTo(futRows).slice(-60).map(r => [r.date, r.tx?.[1]]) : upTo(key === 'tw' ? site.market : site.otc || []).slice(-60);
     return plot(id, m.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: m.map(r => r[1]), digits: 2 }], { fill: true, legend: false });
   }
@@ -304,7 +327,8 @@ async function amplitude(key) {
   const rows = k.map((r, i) => ({ d: r[0], v: r[2] - r[3], p: i ? (r[2] - r[3]) / k[i - 1][4] * 100 : null }));
   const mean = a => a.length === AMP_N && a.every(ok) ? a.reduce((x, y) => x + y, 0) / AMP_N : null;
   rows.forEach((r, i) => { const w = rows.slice(Math.max(0, i + 1 - AMP_N), i + 1); r.avg = mean(w.map(x => x.v)); r.avgP = mean(w.map(x => x.p)); });
-  const now = rows.at(-1)?.d === day ? rows.at(-1) : null, t = ampDays[key];
+  const now = rows.at(-1)?.d === day || olds.length ? rows.at(-1) : null, t = ampDays[key];
+  mark(headOf('a-' + key), now?.d);
   $('a-' + key).innerHTML = now ? `<span class="big">${f(now.v, dg)}</span><span>點${ok(now.p) ? `　${f(now.p)}%` : ''}</span>${ok(now.avg) ? `<span class="r">${AMP_N} 日平均 ${f(now.avg, dg)}</span>` : ''}` : '';
   $('p-a-' + key).innerHTML = [20, 60, 120].map(n => `<button data-a="${key}" data-at="${n}" aria-pressed="${n === t}">${n}日</button>`).join('');
   $('t-a-' + key).innerHTML = '';
@@ -326,34 +350,41 @@ async function amplitude(key) {
   if (ok(end.avg)) $('t-a-' + key).innerHTML = table([`${AMP_N} 日平均`, '比前一日', `${AMP_N} 日最大`, `${AMP_N} 日最小`], [[two(f(end.avg, dg), ok(end.avgP) ? f(end.avgP) + '%' : ''), col(diff(end.avg, rows.at(-2)?.avg), 1), two(f(hi.v, dg), md(hi.d)), two(f(lo.v, dg), md(lo.d))]]);
 }
 function market(tr) {
-  const t = cur.taiex, b = cur.breadth, i = cur.inst, g = cur.margin;
+  const t = cur.taiex, b = cur.breadth, id = having(d => d.inst), i = id?.inst, gd = having(d => d.margin), g = gd?.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
   view.tw.off = view.otc.off = view.txf.off = 0;
   drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart(); amplitude('tw'); amplitude('txf');
-  const x = txNow();
+  const td = having(txOf), x = txOf(td);
+  mark(headOf('txf'), td?.date);
   $('txf').innerHTML = x ? headline(x[1], x[2], `<span class="r">${esc(x[0])}</span>`, 0) : '';
   const last = upTo(site.otc || []).at(-1);
-  $('otc').innerHTML = last && last[0] === cur.date ? headline(last[1], last[2]) : '';
+  const otcOk = last && (last[0] === cur.date || olds.length);
+  mark(headOf('otc'), otcOk ? last[0] : null);
+  $('otc').innerHTML = otcOk ? headline(last[1], last[2]) : '';
 
-  const fut = cur.fut || {}, hrow = futRows.find(r => r.date === cur.date), front = (fut.tx || []).slice().sort((a, b) => b[5] - a[5])[0] || hrow?.tx, pc = fut.pc;
+  const front = x, pd = having(d => d.fut?.pc), pc = pd?.fut.pc, on = d => d === today ? '' : `<em class="old">${md(d.date)}</em>`;
   $('tiles').innerHTML = [
     ['上漲家數', `<span class="up">${f(b.up, 0)}</span>`, `漲停 ${b.upLimit}`],
     ['下跌家數', `<span class="down">${f(b.down, 0)}</span>`, `跌停 ${b.downLimit}`],
-    ['三大法人', i ? col(i.total / E, 1, ' 億') : '—', i ? `外資 ${sg(i.foreign / E, 1)}` : '尚未公布'],
-    ['融資增減', g ? col((g.finAmt - g.finAmtPrev) / 1e5, 1, ' 億') : '—', g ? `餘額 ${f(g.finAmt / 1e5, 0)} 億` : '尚未公布'],
-    ['台指期', front ? `<span class="${cl(front[2])}">${f(front[1], 0)}</span>` : '—', front ? `${sg(front[2], 0)} 點` : '尚未取得'],
-    ['P/C 未平倉比', pc ? f(pc.oi, 1) + '%' : '—', pc ? `成交量比 ${f(pc.vol, 1)}%` : '尚未取得'],
+    ['三大法人', i ? col(i.total / E, 1, ' 億') : '—', i ? `外資 ${sg(i.foreign / E, 1)}${on(id)}` : '尚未公布'],
+    ['融資增減', g ? col((g.finAmt - g.finAmtPrev) / 1e5, 1, ' 億') : '—', g ? `餘額 ${f(g.finAmt / 1e5, 0)} 億${on(gd)}` : '尚未公布'],
+    ['台指期', front ? `<span class="${cl(front[2])}">${f(front[1], 0)}</span>` : '—', front ? `${sg(front[2], 0)} 點${on(td)}` : '尚未取得'],
+    ['P/C 未平倉比', pc ? f(pc.oi, 1) + '%' : '—', pc ? `成交量比 ${f(pc.vol, 1)}%${on(pd)}` : '尚未取得'],
   ].map(r => `<div class="tile"><span>${r[0]}</span><b>${r[1]}</b><small class="mute">${r[2]}</small></div>`).join('');
 }
 
-function institutions(tr) {
+function institutions() {
+  withDay(d => d.inst, [headOf('t-inst')], () => drawInst(upTo(site.trend || []).slice(-TREND)));
+  flows('foreign', 0); flows('trust', 1);
+}
+function drawInst(tr) {
   const v = k => tr.map(x => x.inst ? (k === 'dealer' ? x.inst.dealerSelf + x.inst.dealerHedge : x.inst[k]) / E : null);
   plot('c-inst', tr.map(x => x.date), [['外資', 'teal', 'foreign'], ['投信', 'amber', 'trust'], ['自營商', 'pink', 'dealer']].map(k => ({ name: k[0], color: `var(--${k[1]})`, v: v(k[2]), digits: 1, unit: ' 億' })), { bars: true });
   const sum = (k, n) => { const a = v(k).slice(-n); return a.length === n && a.every(ok) ? a.reduce((x, y) => x + y, 0) : null; };
   $('t-inst').innerHTML = table([md(cur.date), '外資', '投信', '自營商', '合計'], [1, 5].map(n => [`近 ${n} 日`, ...['foreign', 'trust', 'dealer', 'total'].map(k => col(sum(k, n), 1))]));
-  flows('foreign', 0); flows('trust', 1);
 }
-function flows(who, j) {
+const flows = (who, j) => withDay(d => d.flow, [headOf('t-' + who)], () => drawFlows(who, j));
+function drawFlows(who, j) {
   const T = [['buy', '當日買超'], ['sell', '當日賣超'], ['buy10', '10日買超'], ['sell10', '10日賣超']], t = flowTab[who];
   $('b-' + who).innerHTML = T.map(x => `<button data-w="${who}" data-t="${x[0]}" aria-pressed="${x[0] === t}">${x[1]}</button>`).join('');
   const src = t.endsWith('10') ? cur.flow10 : cur.flow, dir = t.startsWith('buy') ? 1 : -1;
@@ -363,7 +394,8 @@ function flows(who, j) {
   $('t-' + who).innerHTML = table(['', '股票', '收盤', '當日', '累計10日'], r.map(([c], n) => [n + 1, `<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}</button>`, f(by.get(c).c), col((cur.flow?.[c]?.[j] ?? 0) / 1000), cur.flow10 ? col((cur.flow10[c]?.[j] ?? 0) / 1000) : '—']), 'fix');
 }
 
-function margins(tr) {
+const margins = tr => withDay(d => d.margin, [headOf('t-mg'), headOf('t-mx')], () => drawMargins(tr));
+function drawMargins(tr) {
   const d = tr.map(x => x.date), rows = (name, now, was, digits) => [name, f(now, digits), col(diff(now, was), digits), col(was ? (now / was - 1) * 100 : null, 2, '%')], head = [md(cur.date), '今日', '增減', '增減率'];
   plot('c-mg', d, [{ name: '融券張數', color: 'var(--blue)', v: tr.map(x => x.margin?.shortLots) }, { name: '融資億元', color: 'var(--up)', right: true, digits: 2, v: tr.map(x => ok(x.margin?.finAmt) ? x.margin.finAmt / 1e5 : null) }]);
   const g = cur.margin, x = g?.exEtf;
@@ -376,7 +408,8 @@ function margins(tr) {
 const TH_N = [[1, '當日'], [3, '近 3 日'], [5, '近 5 日'], [10, '近 10 日']], TH_W = [['all', '三大法人'], ['f', '外資'], ['t', '投信'], ['d', '自營商']],
   TH_D = [['self', '自行買賣'], ['hedge', '避險'], ['both', '合計']], TH_ROW = { all: [0, 1, 3, 4], f: [0], t: [1], self: [3], hedge: [4], both: [3, 4] };   // themes.json 的欄位
 let themeData = null, thN = 1, thW = 'all', thD = 'self', thPick = null;
-function themes() {
+const themes = () => withDay(d => d.flow, [$('theme').querySelector('h2')], drawThemes);
+function drawThemes() {
   const btn = (list, key, on) => list.map(x => `<button data-${key}="${x[0]}" aria-pressed="${x[0] === on}">${x[1]}</button>`).join('');
   $('th-n').innerHTML = btn(TH_N, 'n', thN); $('th-w').innerHTML = btn(TH_W, 'who', thW); $('th-d').innerHTML = thW === 'd' ? btn(TH_D, 'dealer', thD) : '';
   const T = themeData, at = T ? T.dates.indexOf(cur.date) : -1;
@@ -492,22 +525,27 @@ function synthChart(id, rows, pick, unit) {
   ], { zero: true, lf: kM, rf: kM });
 }
 const cell2 = (v, was) => `<td>${f(v, 0)}<small class="${cl(diff(v, was)) || 'mute'}">${ok(diff(v, was)) ? `(${sg(v - was, 0)})` : '&nbsp;'}</small></td>`;
-function optionTable(row, prev) {
+function optionTable() {
+  const row = lastRow(r => r.opt) || {}, prev = futRows.findLast(r => r.date < row.date) || {};
+  mark(subOf('t-opt'), row.date);
   const k = optUnit === 'lots' ? 0 : 2;
   $('b-opt').innerHTML = [['lots', '口數'], ['amount', '金額']].map(x => `<button data-u="${x[0]}" aria-pressed="${x[0] === optUnit}">${x[1]}</button>`).join('');
   $('u-opt').textContent = k ? '單位：千元' : '單位：口';
-  $('t-opt').innerHTML = !row.opt ? NONE : `<table class="two"><thead><tr><th class="name" rowspan="2">${md(cur.date)}</th>${NAMES.map(n => `<th colspan="3">${n[1]}</th>`).join('')}</tr><tr>${NAMES.map(() => '<th>買方</th><th>賣方</th><th>買賣差額</th>').join('')}</tr></thead><tbody>`
+  $('t-opt').innerHTML = !row.opt ? NONE : `<table class="two"><thead><tr><th class="name" rowspan="2">${md(row.date)}</th>${NAMES.map(n => `<th colspan="3">${n[1]}</th>`).join('')}</tr><tr>${NAMES.map(() => '<th>買方</th><th>賣方</th><th>買賣差額</th>').join('')}</tr></thead><tbody>`
     + [['call', '買權'], ['put', '賣權']].map(s => `<tr><td class="name">${s[1]}</td>${NAMES.map(n => {
       const a = row.opt[n[0]]?.[s[0]] || [], b = prev.opt?.[n[0]]?.[s[0]] || [], net = diff(a[k], a[k + 1]);
       return cell2(a[k], b[k]) + cell2(a[k + 1], b[k + 1]) + `<td class="${cl(net)}">${f(net, 0)}</td>`;
     }).join('')}</tr>`).join('') + '</tbody></table>';
 }
-function large(past, row, prev) {
+const subOf = id => $(id).closest('.grid').previousElementSibling;   // 上方的小標題
+function large() {
+  const past = upTo(futRows), row = lastRow(r => r.large) || {}, prev = futRows.findLast(r => r.date < row.date) || {};
+  mark(subOf('t-lg'), row.date);
   const code = row.large?.code, T = [['week', '週選'], ['month', '月選'], ['all', '全部']], label = T.find(t => t[0] === largeTab)[1];
   $('b-lg').innerHTML = T.map(t => `<button data-l="${t[0]}" aria-pressed="${t[0] === largeTab}">${t[1]}${t[0] === 'month' && code ? ' ' + esc(code) : ''}</button>`).join('');
   const now = row.large?.[largeTab], was = prev.large?.[largeTab];
   const C = [['all', 0, '前五大'], ['all', 2, '前十大'], ['inst', 0, '前五特法'], ['inst', 2, '前十特法']];
-  $('t-lg').innerHTML = !now ? NONE : `<table class="two"><thead><tr><th class="name" rowspan="2">${md(cur.date)}</th>${C.map(c => `<th colspan="2">${c[2]}</th>`).join('')}<th rowspan="2">全市場未沖銷</th></tr><tr>${C.map(() => '<th>買方</th><th>賣方</th>').join('')}</tr></thead><tbody>`
+  $('t-lg').innerHTML = !now ? NONE : `<table class="two"><thead><tr><th class="name" rowspan="2">${md(row.date)}</th>${C.map(c => `<th colspan="2">${c[2]}</th>`).join('')}<th rowspan="2">全市場未沖銷</th></tr><tr>${C.map(() => '<th>買方</th><th>賣方</th>').join('')}</tr></thead><tbody>`
     + [['call', '買權'], ['put', '賣權']].map(s => `<tr><td class="name">${s[1]}</td>${C.map(c => { const a = now[c[0]]?.[s[0]] || [], b = was?.[c[0]]?.[s[0]] || []; return cell2(a[c[1]], b[c[1]]) + cell2(a[c[1] + 1], b[c[1] + 1]); }).join('')}${cell2(now.all?.[s[0]]?.[4], was?.all?.[s[0]]?.[4])}</tr>`).join('') + '</tbody></table>';
   [['l5', '前五大', 0], ['l10', '前十大', 2]].forEach(([id, name, k]) => {
     $('h-' + id).textContent = `${name}${label}合成部位（口數）`;
@@ -545,11 +583,12 @@ function monthLog(past) {
   }).join('') + '</tbody></table>';
 }
 function futures(tr) {
-  const d = tr.map(r => r.date), names = NAMES, past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
+  const d = tr.map(r => r.date), names = NAMES, past = upTo(futRows), row = lastRow(r => r.tx) || {}, irow = lastRow(r => r.inst) || {}, prev = past.findLast(r => r.date < irow.date) || {};
   // 期交所有公布的日子用期交所資料；更早的日子用歷史資料，只有主力月份
-  const x = { ...row, ...(cur.fut || {}) }, tx = cur.fut?.tx || (row.tx ? [[row.tx[0], row.tx[1], row.tx[2], row.tx[3], null, row.tx[4]]] : []);
+  const fd = row.date === cur.date ? cur : olds.find(d => d.date === row.date), inst = irow.inst, tx = fd?.fut?.tx || cur.fut?.tx || (row.tx ? [[row.tx[0], row.tx[1], row.tx[2], row.tx[3], null, row.tx[4]]] : []);
   if (tx.length) {
-    const front = tx.slice().sort((a, b) => b[5] - a[5])[0], gap = front[1] - cur.taiex.close;
+    const front = tx.slice().sort((a, b) => b[5] - a[5])[0], gap = front[1] - (new Map(site.market.map(m => [m[0], m[1]])).get(row.date || cur.date) ?? cur.taiex.close);
+    mark(headOf('tx'), row.date);
     $('tx').innerHTML = `<span class="big ${cl(front[2])}">${f(front[1], 0)}</span><span class="${cl(front[2])}">${tri(front[2])} ${f(Math.abs(front[2]), 0)}</span><span class="r">${gap >= 0 ? '正價差' : '逆價差'} ${f(Math.abs(gap), 0)} 點</span>`;
     $('t-tx').innerHTML = table(['月份', '收盤', '漲跌', '成交量', '未平倉'], tx.slice(0, 3).map(r => [esc(r[0]), f(r[1], 0), col(r[2]), f(r[3], 0), f(r[5], 0)]));
   } else { $('tx').innerHTML = ''; $('t-tx').innerHTML = ''; }
@@ -558,7 +597,8 @@ function futures(tr) {
   plot('c-fut', days, names.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: last.map(r => r.inst?.[n[0]]), unit: ' 口' })), { bars: true });
   monthFirst(past); monthLog(past);
   const start = firstDays(past).at(-1)?.row;
-  $('t-fut').innerHTML = x.inst ? table([md(cur.date), '淨口數', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => [n[1], col(x.inst[n[0]]), col(diff(x.inst[n[0]], prev.inst?.[n[0]])), col(diff(x.inst[n[0]], start?.inst?.[n[0]]))])) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') : '';
+  mark(headOf('t-fut'), irow.date);
+  $('t-fut').innerHTML = inst ? table([md(irow.date), '淨口數', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => [n[1], col(inst[n[0]]), col(diff(inst[n[0]], prev.inst?.[n[0]])), col(diff(inst[n[0]], start?.inst?.[n[0]]))])) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') : '';
   // 沒有台指期歷史時，背景改用加權指數
   const fx = new Map(futRows.map(r => [r.date, r.tx?.[1]])), own = d.every(k => ok(fx.get(k))), close = new Map(site.market.map(m => [m[0], m[1]]));
   plot('c-pc', d, [
@@ -566,18 +606,19 @@ function futures(tr) {
     { name: '未平倉量 P/C 比', color: 'var(--up)', v: tr.map(r => r.pc?.oi), digits: 2, unit: '%' },
     { name: own ? '台指期' : '加權指數', color: 'var(--mute)', right: true, area: true, v: d.map(k => own ? fx.get(k) : close.get(k)), digits: own ? 0 : 2 },
   ], { zero: true, lf: v => f(v, 0) + '%', rf: v => f(v / 1000, 1) + 'k' });
-  const main = tx.slice().sort((a, b) => b[5] - a[5])[0];
-  $('t-pc').innerHTML = x.pc ? table(['成交量 P/C 比', '未平倉量 P/C 比', '台指期'], [[f(x.pc.vol), f(x.pc.oi), main ? f(main[1], 0) : '—']]) : '';
+  const pd = having(d => d.fut?.pc), pc = pd?.fut.pc, main = txOf(pd);
+  mark(headOf('t-pc'), pd?.date);
+  $('t-pc').innerHTML = pc ? table(['成交量 P/C 比', '未平倉量 P/C 比', '台指期'], [[f(pc.vol), f(pc.oi), main ? f(main[1], 0) : '—']]) : '';
   synthChart('c-ol', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call, o?.put); }, ' 口');
   synthChart('c-oa', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call?.slice(2), o?.put?.slice(2)); }, ' 千元');
-  optionTable(row, prev); large(past, row, prev);
+  optionTable(); large();
 
-  expiries('exp', cur.chain); chain();
-  expiries('exp2', cur.atm); atm();
+  expiries('exp', having(d => d.chain)?.chain); chain();
+  expiries('exp2', having(d => d.atm)?.atm); atm();
 }
 // 到期月份選單，預設最近一個還沒到期的
 function expiries(id, data) {
-  const months = Object.keys(data || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= cur.date).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $(id), keep = sel.value;
+  const months = Object.keys(data || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= today.date).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $(id), keep = sel.value;
   sel.hidden = !months.length;
   sel.innerHTML = months.map(m => `<option value="${esc(m[0])}">${esc(m[0])}（約 ${md(m[1])} 到期）</option>`).join('');
   const next = months.find(m => m[1] > cur.date) || months[0];
@@ -586,15 +627,24 @@ function expiries(id, data) {
 /* 價平選擇權：q 是 [買權, 賣權]，每邊 [開, 高, 低, 收, 結算, 量, 未平倉, 漲跌]；t 是每分鐘成交 [第幾分鐘, 價格, 口數] */
 let atmTab = 'day';
 function atm() {
-  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤']];
-  $('atm').innerHTML = $('atm-k').textContent = $('p-atm').innerHTML = '';
-  if (!x) { $('t-atm').innerHTML = '<p class="note">這一天沒有報價資料。</p>'; return empty('c-atm'); }
+  const m = $('exp2').value;
+  withDay(d => d.atm, [headOf('t-atm')], drawAtm);
+  withDay(d => d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
+}
+function drawAtm() {
+  const x = cur.atm?.[$('exp2').value];
+  $('atm').innerHTML = '';
+  if (!x) { $('t-atm').innerHTML = '<p class="note">這一天沒有報價資料。</p>'; return; }
   const [c, p] = x.q, sum = ok(c[3]) && ok(p[3]) ? c[3] + p[3] : null, px = v => ok(v) ? f(v, v % 1 ? 1 : 0) : '—', n = v => f(v, 0);
   $('atm').innerHTML = `<span class="big">${x.k}</span><span class="mute">加權指數 ${f(cur.taiex.close)}</span><span class="r">價平和 ${px(sum)} 點</span>`;
   const row = (name, j, g) => [name, g(c[j]), g(p[j])];
   $('t-atm').innerHTML = table(['', '<span class="up">買權 Call</span>', '<span class="down">賣權 Put</span>'], [row('收盤', 3, v => `<b>${px(v)}</b>`), row('漲跌', 7, v => col(v, v % 1 ? 1 : 0)), row('開盤', 0, px), row('最高', 1, px), row('最低', 2, px), row('結算價', 4, px), row('成交量（口）', 5, n), row('未平倉（口）', 6, n)]);
-  $('atm-k').textContent = `${$('exp2').value}　${x.k}`;
-  if (!x.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
+}
+function drawAtmLine() {
+  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤']];
+  $('p-atm').innerHTML = '';
+  $('atm-k').textContent = x ? `${$('exp2').value}　${x.k}` : '';
+  if (!x?.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
   if (!x.t[0].length && !x.t[1].length) return empty('c-atm', '<p class="note">這一檔當天沒有成交。</p>');
   $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
   const from = atmTab === 'day' ? NIGHT : 0, slots = Array.from({ length: NIGHT + 300 - from }, (_, i) => from + i);
@@ -612,7 +662,8 @@ function expiry(m) {
   // 遇到休市，順延到下一個交易日
   return days.includes(d) ? d : days.find(x => x > d) || d;
 }
-function chain() {
+const chain = () => withDay(d => d.chain, [headOf('oi')], drawChain);
+function drawChain() {
   const all = cur.chain?.[$('exp').value];
   if (!all) { $('oi').innerHTML = NONE; $('oi-sum').innerHTML = ''; return; }
   const px = cur.taiex.close, top = j => all.reduce((a, r) => r[j] > a[j] ? r : a, all[0]), mc = top(1), mp = top(2);
@@ -631,16 +682,16 @@ function chain() {
 function render() {
   stocks = cur.stocks.map(toStock);
   const tr = upTo(site.trend || []).slice(-TREND);
-  market(tr); institutions(tr); margins(tr); themes(); holders(); rank(); futures(tr);
+  market(tr); institutions(); margins(tr); themes(); holders(); rank(); futures(tr);
 }
 
 async function openStock(code) {
   const s = stocks.find(x => x.code === code), day = cur.date;
   if (!s) return;
-  const lots = j => ok(cur.flow?.[code]?.[j]) ? col(cur.flow[code][j] / 1000) : '—';
+  const fd = having(d => d.flow), on = fd && fd !== today ? ` ${md(fd.date)}` : '', lots = j => ok(fd?.flow[code]?.[j]) ? col(fd.flow[code][j] / 1000) : '—';
   $('dt').textContent = `${s.name} ${s.code}`;
   $('dp').innerHTML = ok(s.p) ? headline(s.c, s.g) : `<span class="big">${f(s.c)}</span><span class="mute">當日不比價或無成交</span>`;
-  $('do').innerHTML = [['開盤', f(s.o)], ['最高', f(s.h)], ['最低', f(s.l)], ['本益比', f(s.pe)], ['成交量（張）', f(s.vol, 0)], ['成交值（億）', f(s.val)], ['外資（張）', lots(0)], ['投信（張）', lots(1)]].map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('');
+  $('do').innerHTML = [['開盤', f(s.o)], ['最高', f(s.h)], ['最低', f(s.l)], ['本益比', f(s.pe)], ['成交量（張）', f(s.vol, 0)], ['成交值（億）', f(s.val)], ['外資（張）' + on, lots(0)], ['投信（張）' + on, lots(1)]].map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('');
   $('c-stock').innerHTML = ''; $('dn').textContent = '';
   $('dlg').showModal();
   try { hist ||= await getJSON('data/history.json'); } catch { return; }
@@ -653,12 +704,19 @@ async function openStock(code) {
 
 async function show(d) {
   try {
-    const x = await getJSON(`data/days/${d}.json`);
+    const x = await getJSON(`data/days/${d}.json`), back = [];
+    // 最新一天還有資料沒公布時，往前找最多 3 個交易日
+    if (d === site.days[0]) for (const o of site.days.slice(1, 4)) {
+      if (NEED.every(has => [x, ...back].some(has))) break;
+      try { back.push(await getJSON(`data/days/${o}.json`)); } catch { break; }
+    }
     if ($('day').value !== d) return;
-    cur = x;
+    cur = today = x; olds = back;
   } catch { $('msg').hidden = false; $('msg').textContent = `讀不到 ${slash(d)} 的資料，請重新整理頁面。`; return; }
-  $('msg').hidden = true;
   render();
+  const old = document.querySelector('main .old');
+  $('msg').hidden = !old;
+  if (old) $('msg').textContent = `${md(d)} 還有部分資料沒公布，標有日期的區塊先顯示前一個交易日的資料，下次更新抓到後就會換掉。`;
 }
 
 /* ---------- 操作 ---------- */
@@ -668,9 +726,8 @@ $('exp2').onchange = atm;
 $('deriv').onclick = e => {
   const { u, l, atm: at } = e.target.dataset;
   if (at) { atmTab = at; atm(); $('p-atm').querySelector(`[data-atm="${at}"]`).focus({ preventScroll: true }); return; }
-  const past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
-  if (u) { optUnit = u; optionTable(row, prev); $('b-opt').querySelector(`[data-u="${u}"]`).focus({ preventScroll: true }); }
-  if (l) { largeTab = l; large(past, row, prev); $('b-lg').querySelector(`[data-l="${l}"]`).focus({ preventScroll: true }); }
+  if (u) { optUnit = u; optionTable(); $('b-opt').querySelector(`[data-u="${u}"]`).focus({ preventScroll: true }); }
+  if (l) { largeTab = l; large(); $('b-lg').querySelector(`[data-l="${l}"]`).focus({ preventScroll: true }); }
 };
 $('market').onclick = e => {
   const b = e.target.closest('button');
