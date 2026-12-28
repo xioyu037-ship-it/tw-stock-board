@@ -622,10 +622,10 @@ function firstDays(past) {
 }
 // 目前近月合約：第一天與現在的比較，放在台指期方框下方
 function monthFirst(past) {
-  const c = firstDays(past).at(-1), now = past.at(-1);
+  const c = firstDays(past).at(-1), now = past.findLast(r => r.months && ok(bigTotal(r, 'foreign'))) || past.at(-1);
   if (!c || !now) { $('t-first').innerHTML = ''; return; }
-  const rows = [['未平倉', c.row.months[c.month], now.months?.[c.month]], ...NAMES.map(n => [n[1] + '淨口數', c.row.inst?.[n[0]], now.inst?.[n[0]]])];
-  $('t-first').innerHTML = `<h4>${esc(c.month)} 近月第一天比較</h4>` + table(['口數', `第一天 ${md(c.row.date)}`, md(now.date), '增減'], rows.map(r => [r[0], f(r[1], 0), f(r[2], 0), col(diff(r[2], r[1]))]));
+  const rows = [['未平倉（大台）', c.row.months[c.month], now.months?.[c.month]], ...NAMES.map(n => [n[1] + '淨口數', bigTotal(c.row, n[0]), bigTotal(now, n[0])])];
+  $('t-first').innerHTML = `<h4>${esc(c.month)} 近月第一天比較</h4>` + table(['口數', `第一天 ${md(c.row.date)}`, md(now.date), '增減'], rows.map(r => [r[0], f(r[1], 0), f(r[2], 0), col(diff(r[2], r[1]))])) + `<p class="note">法人淨口數是大台 + 小台 ÷ 4 + 微台 ÷ 20 的換算合計。</p>`;
 }
 // 各月份合約每天的未平倉口數，最新的在最上面
 function monthLog(past) {
@@ -639,16 +639,22 @@ function monthLog(past) {
     return `<tr><td>${md(r.date)}</td>${months.map(m => ok(r.months[m]) ? cell2(r.months[m], was?.[m]) : '<td class="mute">—</td>').join('')}</tr>`;
   }).join('') + '</tbody></table>';
 }
-// 三大法人在大台、小台、微台的淨口數。4 口小台、20 口微台各等於 1 口大台
+// 三大法人淨口數換算成大台：4 口小台、20 口微台各等於 1 口大台。三種都有資料才算
+function bigTotal(r, who) {
+  const a = [r?.inst?.[who], r?.mtx?.[who], r?.tmf?.[who]];
+  return a.every(ok) ? Math.round(a[0] + a[1] / 4 + a[2] / 20) : null;
+}
+const FORMULA = '換算合計 = 大台 + 小台 ÷ 4 + 微台 ÷ 20，單位是大台口數。';
+// 三大法人在大台、小台、微台的淨口數
 function smallFutures(now, was) {
   if (!now.mtx && !now.tmf) return '';
-  const all = (r, who) => { const a = [r.inst?.[who], r.mtx?.[who], r.tmf?.[who]]; return [...a, a.every(ok) ? Math.round(a[0] + a[1] / 4 + a[2] / 20) : null]; };
+  const all = (r, who) => [r.inst?.[who], r.mtx?.[who], r.tmf?.[who], bigTotal(r, who)];
   const cell = (v, old) => `${col(v)}<small class="mute">${ok(diff(v, old)) ? `(${sg(v - old, 0)})` : '&nbsp;'}</small>`;
   return '<h4>大台、小台、微台淨口數</h4>' + table([md(now.date), '大台', '小台', '微台', '換算合計'], NAMES.map(n => { const a = all(now, n[0]), b = all(was, n[0]); return [n[1], ...a.map((v, i) => cell(v, b[i]))]; }))
-    + '<p class="note">換算合計 = 大台 + 小台 ÷ 4 + 微台 ÷ 20，單位是大台口數。括號是比前一日的增減。</p>';
+    + `<p class="note">${FORMULA}括號是比前一日的增減。</p>`;
 }
 function futures(tr) {
-  const d = tr.map(r => r.date), names = NAMES, past = upTo(futRows), row = lastRow(r => r.tx) || {}, irow = lastRow(r => r.inst) || {}, prev = past.findLast(r => r.date < irow.date) || {};
+  const d = tr.map(r => r.date), names = NAMES, past = upTo(futRows), row = lastRow(r => r.tx) || {}, irow = lastRow(r => ok(bigTotal(r, 'foreign'))) || lastRow(r => r.inst) || {}, prev = past.findLast(r => r.date < irow.date) || {};
   // 期交所有公布的日子用期交所資料；更早的日子用歷史資料，只有主力月份
   const fd = row.date === cur.date ? cur : olds.find(d => d.date === row.date), inst = irow.inst, tx = fd?.fut?.tx || cur.fut?.tx || (row.tx ? [[row.tx[0], row.tx[1], row.tx[2], row.tx[3], null, row.tx[4]]] : []);
   if (tx.length) {
@@ -659,11 +665,11 @@ function futures(tr) {
   } else { $('tx').innerHTML = ''; $('t-tx').innerHTML = ''; }
   const last = past.slice(-TREND), days = last.map(r => r.date);
   plot('c-tx', days, [{ name: '主力月收盤', color: 'var(--blue)', v: last.map(r => r.tx?.[1]) }], { fill: true, legend: false });
-  plot('c-fut', days, names.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: last.map(r => r.inst?.[n[0]]), unit: ' 口' })), { bars: true });
+  plot('c-fut', days, names.map(n => ({ name: n[1], color: `var(--${n[2]})`, v: last.map(r => bigTotal(r, n[0])), unit: ' 口' })), { bars: true });
   monthFirst(past); monthLog(past);
   const start = firstDays(past).at(-1)?.row;
   mark(headOf('t-fut'), irow.date);
-  $('t-fut').innerHTML = inst ? table([md(irow.date), '大台淨口數', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => [n[1], col(inst[n[0]]), col(diff(inst[n[0]], prev.inst?.[n[0]])), col(diff(inst[n[0]], start?.inst?.[n[0]]))])) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') + smallFutures(irow, prev) : '';
+  $('t-fut').innerHTML = inst ? table([md(irow.date), '換算合計', '比前一日', start ? `比 ${md(start.date)}` : '比第一天'], names.map(n => { const v = bigTotal(irow, n[0]); return [n[1], col(v), col(diff(v, bigTotal(prev, n[0]))), col(diff(v, bigTotal(start, n[0])))]; })) + (start ? `<p class="note">${md(start.date)} 是近月合約的第一天。</p>` : '') + smallFutures(irow, prev) : '';
   // 沒有台指期歷史時，背景改用加權指數
   const fx = new Map(futRows.map(r => [r.date, r.tx?.[1]])), own = d.every(k => ok(fx.get(k))), close = new Map(site.market.map(m => [m[0], m[1]]));
   plot('c-pc', d, [
