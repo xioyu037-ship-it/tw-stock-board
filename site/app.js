@@ -43,7 +43,8 @@ function withDay(has, heads, draw) {
 // 標出資料日期。比選擇的日期舊就用黃框（old），weekly 是每週才有一次的資料，不算舊
 function mark(h, date, weekly = false) {
   h.querySelector('.day,.old')?.remove();
-  if (date) h.insertAdjacentHTML('beforeend', `<span class="${date === today.date || weekly ? 'day' : 'old'}">${md(date)} 資料</span>`);
+  if (!date) return;
+  h.insertAdjacentHTML('beforeend', `<span class="${date === today.date || weekly ? 'day' : 'old'}">${md(date)} 資料</span>`);
 }
 const headOf = id => $(id).closest('.card').querySelector('h3');
 const lastRow = has => { const past = futRows.filter(r => r.date <= today.date); return olds.length ? past.findLast(has) : past.find(r => r.date === today.date && has(r)); };
@@ -272,7 +273,9 @@ let gapTab = null;
 function gapChart() {
   const idx = new Map(site.market.map(m => [m[0], m[1]])), rows = upTo(futRows).filter(x => ok(x.tx?.[1]) && idx.has(x.date)).map(x => [x.date, x.tx[1] - idx.get(x.date)]);
   const live = having(d => d.txk && d.intra), T = [...(live ? [['day', live === today ? '當日' : md(live.date)]] : []), ['20', '20日'], ['60', '60日'], ['120', '120日']];
-  const t = T.some(x => x[0] === gapTab) ? gapTab : T[0][0], last = rows.at(-1), was = rows.at(-2), use = last && (last[0] === cur.date || olds.length);
+  const t = T.some(x => x[0] === gapTab) ? gapTab : T[0][0],
+    // 數字、日期跟圖要是同一天
+    till = t === 'day' ? rows.filter(x => x[0] <= live.date) : rows, last = till.at(-1), was = till.at(-2), use = last && (last[0] === cur.date || olds.length);
   mark(headOf('gap'), use ? last[0] : null);
   $('p-gap').innerHTML = T.map(x => `<button data-g="${x[0]}" aria-pressed="${x[0] === t}">${x[1]}</button>`).join('');
   $('gap').innerHTML = use ? `<span class="big ${cl(last[1])}">${sg(last[1])}</span><span class="${cl(last[1])}">${last[1] >= 0 ? '正價差' : '逆價差'}</span>${was ? `<span class="r">前一日 ${col(was[1], 2)}</span>` : ''}` : '';
@@ -283,13 +286,21 @@ function gapChart() {
     // n 分鐘平均：最近 n 分鐘價差的平均
     const mean = n => v.map((_, i) => { const a = v.slice(i + 1 - n, i + 1); return i + 1 >= n && a.every(ok) ? a.reduce((x, y) => x + y, 0) / n : null; });
     const avg = (n, color) => ({ name: `${n} 分鐘平均`, color: `var(--${color})`, v: mean(n), digits: 2, unit: ' 點' });
-    return plot('c-gap', m, [{ ...line(v)[0], faint: true }, avg(5, 'amber'), avg(15, 'pink')], { ...opt, legend: true, lines: Array.from({ length: 17 }, (_, k) => 14 + k * 15), tickAt: [59, 119, 179, 239], name: i => hm(541 + i) });
+    plot('c-gap', m, [{ ...line(v)[0], faint: true }, avg(5, 'amber'), avg(15, 'pink')], { ...opt, legend: true, lines: Array.from({ length: 17 }, (_, k) => 14 + k * 15), tickAt: [59, 119, 179, 239], name: i => hm(541 + i) });
+    if (live !== today) $('c-gap').insertAdjacentHTML('beforeend', `<p class="note">${md(today.date)} 的每分鐘走勢還沒公布，先顯示 ${md(live.date)} 的資料。${md(today.date)} 收盤的價差可以看「20日」。</p>`);
+    return;
   }
   const show = rows.slice(-t);
   plot('c-gap', show.map(x => x[0]), line(show.map(x => x[1])), opt);
 }
 async function drawIndex(key) {
   const p = period[key], id = 'c-' + key;
+  if (key === 'txf') {
+    // 數字、日期跟圖要是同一天。走勢還沒公布時，整張卡片都顯示走勢圖那一天
+    const d = p === 'line' && having(d => d.txk && txOf(d)) || having(txOf), x = txOf(d);
+    mark(headOf('txf'), d?.date);
+    $('txf').innerHTML = x ? headline(x[1], x[2], `<span class="r">${esc(x[0])}</span>`, 0) : '';
+  }
   $('p-' + key).innerHTML = PERIODS[key].map(x => `<button data-k="${key}" data-p="${x[0]}" aria-pressed="${x[0] === p}">${x[1]}</button>`).join('');
   if (p === 'line') {
     const t = cur.taiex;
@@ -297,7 +308,7 @@ async function drawIndex(key) {
     const k = key === 'txf' && having(d => d.txk && txOf(d)), x = k && txOf(k);
     if (x) {
       intraday(id, { index: k.txk.line, value: k.txk.vol }, x[1] - x[2], TX_DAY);
-      if (k !== today) $(id).insertAdjacentHTML('beforeend', `<p class="note">今天的走勢還沒公布，圖是 ${md(k.date)} 的走勢。</p>`);
+      if (k !== today) $(id).insertAdjacentHTML('beforeend', `<p class="note">${md(today.date)} 的每分鐘走勢還沒公布，先顯示 ${md(k.date)} 的資料。${md(today.date)} 的收盤價可以看日K。</p>`);
       return;
     }
     const m = key === 'txf' ? upTo(futRows).slice(-60).map(r => [r.date, r.tx?.[1]]) : upTo(key === 'tw' ? site.market : site.otc || []).slice(-60);
@@ -358,8 +369,6 @@ function market(tr) {
   mark(headOf('tw'), cur.date);
   drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart(); amplitude('tw'); amplitude('txf');
   const td = having(txOf), x = txOf(td);
-  mark(headOf('txf'), td?.date);
-  $('txf').innerHTML = x ? headline(x[1], x[2], `<span class="r">${esc(x[0])}</span>`, 0) : '';
   const last = upTo(site.otc || []).at(-1);
   const otcOk = last && (last[0] === cur.date || olds.length);
   mark(headOf('otc'), otcOk ? last[0] : null);
