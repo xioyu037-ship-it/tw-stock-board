@@ -557,6 +557,36 @@ def chain_rows(chain, previous):
     return out
 
 
+def fetch_old_chain(d):
+    """某一天的各履約價未平倉，格式同 fetch_chain 的一天。期交所只給最新一天，所以用 FinMind 補前一天。"""
+    out = {}
+    for r in finmind("TaiwanOptionDaily", "TXO", d, d):
+        month, oi = text(r["contract_date"]), num(r["open_interest"])
+        if r["date"] == d and r["trading_session"] == "position" and oi is not None and re.fullmatch(r"\d{6}([WF]\d)?", month):
+            out.setdefault(month, {}).setdefault(num(r["strike_price"]), [0, 0])[0 if r["call_put"] == "call" else 1] = oi
+    if not any(any(v) for k in out.values() for v in k.values()):
+        raise RuntimeError(f"FinMind 沒有 {d} 的選擇權未平倉")
+    return out
+
+
+def fill_chain_changes(trading):
+    """最近幾天的選擇權如果還沒有與前一天的增減，就補算。只存增減，不存 FinMind 的原始資料。"""
+    for before, d in list(zip(trading, trading[1:]))[-5:]:
+        path = DAYS / f"{d}.json"
+        day = load(path, {})
+        chain = day.get("chain")
+        if not chain or any(r[3] is not None for rows in chain.values() for r in rows):
+            continue
+        previous = load(DAYS / f"{before}.json", {}).get("chain")
+        if not previous:
+            old = attempt(f"{before} 選擇權未平倉", fetch_old_chain, before)
+            previous = old and {m: [[s, *v] for s, v in k.items()] for m, k in old.items()}
+        if previous:
+            day["chain"] = chain_rows({m: {r[0]: r[1:3] for r in rows} for m, rows in chain.items()}, previous)
+            save(path, day)
+            log(f"  已補上 {d} 選擇權與 {before} 的增減")
+
+
 def fetch_otc():
     """櫃買指數日線：[日期, 收盤, 漲跌, 開, 高, 低]"""
     out = []
@@ -739,6 +769,7 @@ def update_derivatives(trading):
         if json.dumps([day["fut"], day.get("chain")]) != before:
             save(path, day)
             log(f"  已更新 {d}")
+    fill_chain_changes(trading)
 
 
 def finmind(dataset, code, start, end):

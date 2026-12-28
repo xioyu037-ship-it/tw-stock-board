@@ -128,13 +128,13 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
 const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const NIGHT = 840;                  // 台指期夜盤 15:00-05:00 的分鐘數，後面接日盤 08:45-13:45
 const txMinute = i => i < NIGHT ? (900 + i) % 1440 : 525 + i - NIGHT;
-const TW_DAY = { marks: [10, 11, 12, 13].map(h => [(h - 9) * 60, h + ':00']), time: i => hm(540 + i), vol: v => `${f(v / 100, 1)} 億`, digits: 2, cost: true };
-const TX_DAY = { marks: [[180, '18:00'], [360, '21:00'], [540, '00:00'], [720, '03:00'], [NIGHT, '08:45'], [NIGHT + 195, '12:00']], time: i => `${i < NIGHT ? '夜盤' : '日盤'} ${hm(txMinute(i))}`, vol: v => `${f(v, 0)} 口`, digits: 0, split: NIGHT };
+const TW_DAY = { marks: [10, 11, 12, 13].map(h => [(h - 9) * 60, h + ':00']), time: i => hm(540 + i), vol: v => `${f(v / 100, 1)} 億`, digits: 2, name: '加權指數', from: 1 };
+const TX_DAY = { marks: [[180, '18:00'], [360, '21:00'], [540, '00:00'], [720, '03:00'], [NIGHT, '08:45'], [NIGHT + 195, '12:00']], time: i => `${i < NIGHT ? '夜盤' : '日盤'} ${hm(txMinute(i))}`, vol: v => `${f(v, 0)} 口`, digits: 0, split: NIGHT, name: '台指期', from: 0 };
 function intraday(id, d, prev, o = TW_DAY) {
   const first = d.index.findIndex(ok), p = d.index.map(v => ok(v) ? v : d.index[first]), vol = d.value;
-  // 日成本均線：從開盤累計，每分鐘指數以成交金額加權平均。第 0 筆是昨收，不列入
+  // 日成本均線：從開盤累計，每分鐘價格以成交量加權平均（加權指數用成交金額）。加權指數第 0 筆是昨收，不列入
   let paid = 0, amount = 0;
-  const cost = o.cost ? p.map((v, i) => { if (i && vol[i] > 0) { paid += v * vol[i]; amount += vol[i]; } return amount ? paid / amount : null; }) : [];
+  const cost = p.map((v, i) => { if (i >= o.from && vol[i] > 0) { paid += v * vol[i]; amount += vol[i]; } return amount ? paid / amount : null; });
   mount(id, (svg, tip, W, H) => {
     const L = 52, R = 56, T = 10, B = 22, H1 = (H - B) * .72, V0 = H1 + 16, V1 = H - B, n = p.length, step = (W - L - R) / (n - 1), X = i => L + i * step;
     const a = scale([...p, prev]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
@@ -148,9 +148,9 @@ function intraday(id, d, prev, o = TW_DAY) {
     if (cost.some(ok)) s += `<path d="M${cost.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--pink)" stroke-width="1.8" stroke-linejoin="round"/>`;
     s += `<path d="${vol.map((v, i) => v > 0 ? `M${X(i).toFixed(1)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--amber)" stroke-width="${Math.max(1, step * .7)}"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, step, n, L, W, i => `${o.time(i)}<br>${o === TX_DAY ? '台指期' : '指數'} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）${ok(cost[i]) ? `<br>日成本均線 ${f(cost[i], o.digits)}` : ''}<br>成交 ${o.vol(vol[i])}`);
+    hover(svg, tip, L, step, n, L, W, i => `${o.time(i)}<br>${o.name} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）${ok(cost[i]) ? `<br>日成本均線 ${f(cost[i], o.digits)}` : ''}<br>成交 ${o.vol(vol[i])}`);
   });
-  if (cost.some(ok)) $(id).insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>加權指數</span><span><span class="dot" style="background:var(--pink)"></span>日成本均線 ${f(cost.at(-1), o.digits)}</span></div>`);
+  if (cost.some(ok)) $(id).insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>${o.name}</span><span><span class="dot" style="background:var(--pink)"></span>日成本均線 ${f(cost.at(-1), o.digits)}</span></div>`);
 }
 
 /* ---------- K 線 ---------- */
@@ -557,12 +557,13 @@ function chain() {
   if (!all) { $('oi').innerHTML = NONE; $('oi-sum').innerHTML = ''; return; }
   const px = cur.taiex.close, top = j => all.reduce((a, r) => r[j] > a[j] ? r : a, all[0]), mc = top(1), mp = top(2);
   let r = all.filter(x => Math.abs(x[0] / px - 1) <= .06 && x[1] + x[2] > 0);
-  if (r.length > 40) { const big = new Set([1, 2].flatMap(j => r.slice().sort((a, b) => b[j] - a[j]).slice(0, 5))); r = r.filter(x => x[0] % 100 === 0 || big.has(x)); }
   if (!r.length) r = all;
   const mx = Math.max(...r.flatMap(x => [x[1], x[2]]), 1), near = r.reduce((a, x) => Math.abs(x[0] - px) < Math.abs(a[0] - px) ? x : a, r[0]);
   $('oi-sum').innerHTML = `<span>買權最大 <b class="up">${f(mc[0], 0)}</b></span><span>賣權最大 <b class="down">${f(mp[0], 0)}</b></span><span class="r mute">加權指數 ${f(px)}</span>`;
-  const cell = (n, dn, big) => `<span><i class="${big ? 'mx' : ''}" style="width:calc((100% - 104px)*${(n / mx).toFixed(4)})"></i><small>${f(n, 0)}${ok(dn) ? ` (${sg(dn, 0)})` : ''}</small></span>`;
-  $('oi').innerHTML = '<div class="mute"><span>買權 Call</span><b>履約價</b><span>賣權 Put</span></div>' + r.map(x => `<div class="${x === near ? 'at' : ''}">${cell(x[1], x[3], x === mc)}<b>${x[0]}</b>${cell(x[2], x[4], x === mp)}</div>`).join('');
+  // 未平倉前兩大畫深色，增加最多的加虛線框
+  const top2 = j => r.slice().sort((a, b) => b[j] - a[j]).slice(0, 2), grow = j => r.reduce((a, x) => (x[j] || 0) > (a?.[j] || 0) ? x : a, null), T1 = top2(1), T2 = top2(2), G1 = grow(3), G2 = grow(4);
+  const cell = (n, dn, big, most) => `<span><i class="${big ? 'mx' : ''}" style="width:calc((100% - var(--oi))*${(n / mx).toFixed(4)})"></i><small class="${most ? 'most' : ''}"><span>${f(n, 0)}</span>${ok(dn) ? `<em>(${dn > 0 ? '+' : ''}${f(dn, 0)})</em>` : ''}</small></span>`;
+  $('oi').innerHTML = '<div class="mute"><span>買權 Call</span><b>履約價</b><span>賣權 Put</span></div>' + r.map(x => `<div class="${x === near ? 'at' : ''}">${cell(x[1], x[3], T1.includes(x), x === G1)}<b>${x[0]}</b>${cell(x[2], x[4], T2.includes(x), x === G2)}</div>`).join('');
   const at = $('oi').querySelector('.at');
   $('oi').scrollTop = at ? at.offsetTop - $('oi').offsetTop - $('oi').clientHeight / 2 : 0;
 }
