@@ -7,6 +7,7 @@
 """
 import argparse
 import csv
+import functools
 import io
 import json
 import re
@@ -522,14 +523,24 @@ def fetch_pc():
                              "putOI": num(r["PutOI"]), "callOI": num(r["CallOI"])} for r in taifex("PutCallRatio")}
 
 
+@functools.lru_cache(maxsize=1)
+def option_report():
+    """選擇權每日行情，未平倉和報價共用，只下載一次"""
+    return taifex("DailyMarketReportOpt")
+
+
+def is_call(v):
+    return v.strip().upper() in ("買權", "CALL", "C")
+
+
 def fetch_chain():
     """臺指選擇權各履約價未平倉：{日期: {到期月份: {履約價: [買權, 賣權]}}}"""
     out = {}
-    for r in taifex("DailyMarketReportOpt"):
+    for r in option_report():
         month, oi = r["ContractMonth(Week)"], num(r["OpenInterest"])
         if (r["Contract"] == "TXO" and r["TradingSession"] == "一般" and oi is not None
                 and re.fullmatch(r"\d{6}([WF]\d)?", month)):
-            side = 0 if r["CallPut"].upper() in ("買權", "CALL", "C") else 1
+            side = 0 if is_call(r["CallPut"]) else 1
             out.setdefault(iso(r["Date"]), {}).setdefault(month, {}).setdefault(num(r["StrikePrice"]), [0, 0])[side] = oi
     return out
 
@@ -557,10 +568,133 @@ def chain_rows(chain, previous):
     return out
 
 
-def fetch_old_chain(d):
-    """某一天的各履約價未平倉，格式同 fetch_chain 的一天。期交所只給最新一天，所以用 FinMind 補前一天。"""
+@functools.lru_cache(maxsize=2)
+def old_option_report(d):
+    """某一天的選擇權行情。期交所只給最新一天，所以用 FinMind 補前一天。"""
+    return finmind("TaiwanOptionDaily", "TXO", d, d)
+
+
+def fetch_old_settle(d):
+    """某一天各履約價的結算價：{到期月份: {履約價: [買權, 賣權]}}"""
     out = {}
-    for r in finmind("TaiwanOptionDaily", "TXO", d, d):
+    for r in old_option_report(d):
+        if r["date"] == d and r["trading_session"] == "position" and num(r["settlement_price"]):
+            k = out.setdefault(text(r["contract_date"]), {}).setdefault(strike_key(r["strike_price"]), [None, None])
+            k[0 if is_call(r["call_put"]) else 1] = num(r["settlement_price"])
+    if not out:
+        raise RuntimeError(f"FinMind 沒有 {d} 的選擇權結算價")
+    return out
+
+
+def strike_key(v):
+    """履約價當成 JSON 的鍵，38050.0 和 38050 要一樣"""
+    return str(num(v))
+
+
+def fetch_option_quotes():
+    """臺指選擇權一般時段報價：{日期: {到期月份: {履約價: [買權, 賣權]}}}，每邊是 [開, 高, 低, 收, 結算, 量, 未平倉]"""
+    out = {}
+    for r in option_report():
+        month = r["ContractMonth(Week)"]
+        if r["Contract"] != "TXO" or r["TradingSession"] != "一般" or not re.fullmatch(r"\d{6}([WF]\d)?", month):
+            continue
+        k = out.setdefault(iso(r["Date"]), {}).setdefault(month, {}).setdefault(strike_key(r["StrikePrice"]), [None, None])
+        k[0 if is_call(r["CallPut"]) else 1] = [num(r[x]) for x in ("Open", "High", "Low", "Close", "SettlementPrice", "Volume", "OpenInterest")]
+    return out
+
+
+def update_atm(trading):
+    """價平選擇權報價：每個到期月份只留最接近加權指數收盤的履約價。漲跌是收盤價減前一日結算價。"""
+    store = load(DATA / "settle.json", {})   # 各履約價的結算價，只保留最近幾天，用來算隔天的漲跌
+    for d, months in sorted((attempt("期交所 選擇權報價", fetch_option_quotes) or {}).items()):
+        path = DAYS / f"{d}.json"
+        day = load(path, None)
+        if day is None:
+            continue
+        index, old, atm = day["taiex"]["close"], day.get("atm") or {}, {}
+        store[d] = {m: {s: [x and x[4] for x in q] for s, q in k.items() if abs(float(s) / index - 1) < .15}
+                    for m, k in months.items()}
+        before = max((x for x in trading if x < d), default=None)
+        if before and before not in store:
+            got = attempt(f"{before} 選擇權結算價", fetch_old_settle, before)
+            if got:
+                store[before] = got
+        for month in sorted(months, key=expiry):
+            # 兩邊都要有收盤價或結算價
+            k = {s: q for s, q in months[month].items() if all(x and (x[3] or x[4]) for x in q)}
+            if not k:
+                continue
+            s = min(k, key=lambda x: (abs(float(x) - index), float(x)))
+            was = store.get(before, {}).get(month, {}).get(s, [None, None])
+            atm[month] = {"k": num(s), "q": [q + [round(q[3] - w, 2) if q[3] is not None and w is not None else None]
+                                             for q, w in zip(k[s], was)]}
+            if old.get(month, {}).get("k") == num(s) and "t" in old[month]:
+                atm[month]["t"] = old[month]["t"]
+        if atm and atm != old:
+            day["atm"] = atm
+            save(path, day)
+            log(f"  已更新 {d} 價平選擇權報價")
+    # FinMind 補來的前一天只用一次，不存進網站
+    save(DATA / "settle.json", {d: v for d, v in store.items() if d in sorted(store)[-3:] and (DAYS / f"{d}.json").exists()
+                                and "atm" in load(DAYS / f"{d}.json", {})})
+
+
+def build_option_ticks(rows, targets):
+    """逐筆成交整理成每分鐘最後成交價，只留 targets 裡的 (到期月份, 履約價)。
+
+    傳回 (交易日, {到期月份: [買權, 賣權]})，每邊是 [[全日盤第幾分鐘, 價格, 口數], ...]，沒有成交的分鐘不列。
+    """
+    found, trading_day = {}, ""
+    for day, month, strike, side, when, price, volume in rows:
+        month, slot = text(month), tick_slot(text(when))
+        if slot is None:
+            continue
+        if slot >= NIGHT:
+            trading_day = max(trading_day, iso(text(day)))
+        price = num(price)
+        if targets.get(month) == num(strike) and price is not None:
+            bar = found.setdefault(month, [{}, {}])[0 if is_call(text(side)) else 1].setdefault(slot, [price, 0])
+            bar[0], bar[1] = price, bar[1] + (num(volume) or 0)
+    if not trading_day:
+        raise NoData("日盤還沒有公布")
+    return trading_day, {m: [[[s, p, round(v)] for s, (p, v) in sorted(side.items())] for side in found.get(m, [{}, {}])]
+                         for m in targets}
+
+
+def openapi_option_ticks():
+    """最新交易日的臺指選擇權逐筆成交。來源是期交所開放資料「每日選擇權每筆成交資料」。"""
+    product = re.compile(rb'"ProductCode"\s*:\s*"TXO\s*"')
+    for raw in stream_objects(TAIFEX + "OptionsTimeAndSalesData"):
+        if product.search(raw):
+            x = json.loads(raw)
+            yield (x["Date"], x["ContractMonth(Week)"], x["StrikePrice"], x["CallPut"], x["TimeOfTrades"],
+                   x["TradePrice"], x["Volume(BorS)"])
+
+
+def update_option_ticks(files):
+    """補上最新交易日價平選擇權的當日走勢。檔案很大，已經有了就不下載。"""
+    if not files:
+        return
+    day = load(files[-1], {})
+    targets = {m: a["k"] for m, a in (day.get("atm") or {}).items()}
+    if not targets or all("t" in a for a in day["atm"].values()):
+        return
+    found = attempt("價平選擇權走勢", lambda: build_option_ticks(openapi_option_ticks(), targets))
+    if not found:
+        return
+    if found[0] != files[-1].stem:
+        log(f"  期交所目前提供的是 {found[0]}，與 {files[-1].stem} 不同，略過")
+        return
+    for m, t in found[1].items():
+        day["atm"][m]["t"] = t
+    save(files[-1], day)
+    log(f"  已更新 {found[0]} 價平選擇權走勢")
+
+
+def fetch_old_chain(d):
+    """某一天的各履約價未平倉，格式同 fetch_chain 的一天"""
+    out = {}
+    for r in old_option_report(d):
         month, oi = text(r["contract_date"]), num(r["open_interest"])
         if r["date"] == d and r["trading_session"] == "position" and oi is not None and re.fullmatch(r"\d{6}([WF]\d)?", month):
             out.setdefault(month, {}).setdefault(num(r["strike_price"]), [0, 0])[0 if r["call_put"] == "call" else 1] = oi
@@ -942,6 +1076,7 @@ def main():
             market.setdefault(d, [d, t["close"], t["chg"], t["value"]])
     log("期貨與選擇權")
     update_derivatives(sorted(market))
+    update_atm(sorted(market))
 
     log("櫃買指數")
     otc = {r[0]: r for r in old.get("otc", [])}
@@ -958,6 +1093,7 @@ def main():
     update_holders(today)
     log("台指期全日盤")
     update_ticks(files)
+    update_option_ticks(files)
     update_tx_kline(files, today)
     log("期貨歷史")
     update_futures_history(files, today)

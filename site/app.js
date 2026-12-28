@@ -572,17 +572,45 @@ function futures(tr) {
   synthChart('c-oa', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call?.slice(2), o?.put?.slice(2)); }, ' 千元');
   optionTable(row, prev); large(past, row, prev);
 
-  const months = Object.keys(cur.chain || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= cur.date).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $('exp'), keep = sel.value;
+  expiries('exp', cur.chain); chain();
+  expiries('exp2', cur.atm); atm();
+}
+// 到期月份選單，預設最近一個還沒到期的
+function expiries(id, data) {
+  const months = Object.keys(data || {}).map(m => [m, expiry(m)]).filter(m => m[1] >= cur.date).sort((a, b) => a[1] < b[1] ? -1 : 1), sel = $(id), keep = sel.value;
   sel.hidden = !months.length;
   sel.innerHTML = months.map(m => `<option value="${esc(m[0])}">${esc(m[0])}（約 ${md(m[1])} 到期）</option>`).join('');
   const next = months.find(m => m[1] > cur.date) || months[0];
   if (next) sel.value = months.some(m => m[0] === keep) ? keep : next[0];
-  chain();
+}
+/* 價平選擇權：q 是 [買權, 賣權]，每邊 [開, 高, 低, 收, 結算, 量, 未平倉, 漲跌]；t 是每分鐘成交 [第幾分鐘, 價格, 口數] */
+let atmTab = 'day';
+function atm() {
+  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤']];
+  $('atm').innerHTML = $('atm-k').textContent = $('p-atm').innerHTML = '';
+  if (!x) { $('t-atm').innerHTML = '<p class="note">這一天沒有報價資料。</p>'; return empty('c-atm'); }
+  const [c, p] = x.q, sum = ok(c[3]) && ok(p[3]) ? c[3] + p[3] : null, px = v => ok(v) ? f(v, v % 1 ? 1 : 0) : '—', n = v => f(v, 0);
+  $('atm').innerHTML = `<span class="big">${x.k}</span><span class="mute">加權指數 ${f(cur.taiex.close)}</span><span class="r">價平和 ${px(sum)} 點</span>`;
+  const row = (name, j, g) => [name, g(c[j]), g(p[j])];
+  $('t-atm').innerHTML = table(['', '<span class="up">買權 Call</span>', '<span class="down">賣權 Put</span>'], [row('收盤', 3, v => `<b>${px(v)}</b>`), row('漲跌', 7, v => col(v, v % 1 ? 1 : 0)), row('開盤', 0, px), row('最高', 1, px), row('最低', 2, px), row('結算價', 4, px), row('成交量（口）', 5, n), row('未平倉（口）', 6, n)]);
+  $('atm-k').textContent = `${$('exp2').value}　${x.k}`;
+  if (!x.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
+  if (!x.t[0].length && !x.t[1].length) return empty('c-atm', '<p class="note">這一檔當天沒有成交。</p>');
+  $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
+  const from = atmTab === 'day' ? NIGHT : 0, slots = Array.from({ length: NIGHT + 300 - from }, (_, i) => from + i);
+  // 沒有成交的分鐘沿用上一筆成交價
+  const line = side => { const at = new Map(side.map(r => [r[0], r[1]])); let last = null; return slots.map(i => last = at.get(i) ?? last); };
+  const day = i => NIGHT - from + i;
+  plot('c-atm', slots, [{ name: '買權', color: 'var(--up)', v: line(x.t[0]), digits: 1, unit: ' 點' }, { name: '賣權', color: 'var(--down)', v: line(x.t[1]), digits: 1, unit: ' 點' }], {
+    lines: from ? [] : [NIGHT], tickAt: from ? [15, 75, 135, 195, 255].map(day) : [180, 420, 660, day(0), day(195)], name: i => hm(txMinute(slots[i])),
+  });
 }
 // 由契約代碼推算到期日：無代碼是第三個週三，W 是第幾個週三，F 是第幾個週五
 function expiry(m) {
   const y = +m.slice(0, 4), mo = +m.slice(4, 6), wd = m[6] === 'F' ? 5 : 3, n = +(m[7] || 3), first = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
-  return new Date(Date.UTC(y, mo - 1, 1 + (wd - first + 7) % 7 + 7 * (n - 1))).toISOString().slice(0, 10);
+  const d = new Date(Date.UTC(y, mo - 1, 1 + (wd - first + 7) % 7 + 7 * (n - 1))).toISOString().slice(0, 10), days = site.market.map(r => r[0]);
+  // 遇到休市，順延到下一個交易日
+  return days.includes(d) ? d : days.find(x => x > d) || d;
 }
 function chain() {
   const all = cur.chain?.[$('exp').value];
@@ -636,8 +664,11 @@ async function show(d) {
 /* ---------- 操作 ---------- */
 $('day').onchange = e => show(e.target.value);
 $('exp').onchange = chain;
+$('exp2').onchange = atm;
 $('deriv').onclick = e => {
-  const { u, l } = e.target.dataset, past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
+  const { u, l, atm: at } = e.target.dataset;
+  if (at) { atmTab = at; atm(); $('p-atm').querySelector(`[data-atm="${at}"]`).focus({ preventScroll: true }); return; }
+  const past = upTo(futRows), row = past.at(-1)?.date === cur.date ? past.at(-1) : {}, prev = past.filter(r => r.date < cur.date).at(-1) || {};
   if (u) { optUnit = u; optionTable(row, prev); $('b-opt').querySelector(`[data-u="${u}"]`).focus({ preventScroll: true }); }
   if (l) { largeTab = l; large(past, row, prev); $('b-lg').querySelector(`[data-l="${l}"]`).focus({ preventScroll: true }); }
 };
