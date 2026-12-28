@@ -129,6 +129,7 @@ function plot(id, dates, series, { bars = false, zero = false, legend = true, fi
         }
         const a = k.right ? right : left, pts = k.v.map((v, i) => ok(v) ? [X(i), Y(v, a)] : null).filter(Boolean);
         if (!pts.length) return;
+        if (pts.length === 1) s += `<circle cx="${pts[0][0].toFixed(1)}" cy="${pts[0][1].toFixed(1)}" r="3.5" fill="${k.color}"/>`;
         const d = pts.map(p => p.map(z => z.toFixed(1)).join(',')).join('L');
         if (fill || k.area) s += `<path d="M${pts[0][0]},${H - B}L${d}L${pts.at(-1)[0]},${H - B}Z" fill="${k.color}" opacity=".12"/>`;
         s += `<path d="M${d}" fill="none" stroke="${k.color}" stroke-width="${k.area || k.faint ? 1.3 : 2}" stroke-linejoin="round"${k.faint ? ' opacity=".45"' : ''}/>`;
@@ -640,7 +641,7 @@ let atmTab = 'day';
 function atm() {
   const m = $('exp2').value;
   withDay(d => d.atm, [headOf('t-atm')], drawAtm);
-  withDay(d => atmTab === 'daily' ? d.atm : d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
+  withDay(d => atmTab === 'week' ? d.atm : d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
 }
 function drawAtm() {
   const x = cur.atm?.[$('exp2').value];
@@ -651,32 +652,62 @@ function drawAtm() {
   const row = (name, j, g) => [name, g(c[j]), g(p[j])];
   $('t-atm').innerHTML = table(['', '<span class="up">買權 Call</span>', '<span class="down">賣權 Put</span>'], [row('收盤', 3, v => `<b>${px(v)}</b>`), row('漲跌', 7, v => col(v, v % 1 ? 1 : 0)), row('開盤', 0, px), row('最高', 1, px), row('最低', 2, px), row('結算價', 4, px), row('成交量（口）', 5, n), row('未平倉（口）', 6, n)]);
 }
-function drawAtmLine() {
-  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤'], ['daily', '每日']], name = KINDS.find(k => k[0] === atmExp)?.[1];
-  $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
-  // 每天的價平和 [日期, 到期月份, 履約價, 價平和, 20 日平均]
-  const hist = Object.keys(straddle).sort().filter(d => d <= cur.date && straddle[d][atmExp]).map(d => [d, ...straddle[d][atmExp]]);
-  hist.forEach((r, i) => { const w = hist.slice(Math.max(0, i - 19), i + 1); r.push(w.length === 20 ? w.reduce((a, b) => a + b[3], 0) / 20 : null); });
-  if (atmTab === 'daily') {
-    $('atm-k').textContent = `${name}，結算價`;
-    const show = hist.slice(-40);
-    return plot('c-atm', show.map(r => r[0]), [{ name: '價平和', color: 'var(--blue)', v: show.map(r => r[3]), digits: 1, unit: ' 點' }, { name: '20 日平均', color: 'var(--pink)', v: show.map(r => r[4]), digits: 1, unit: ' 點' }]);
+// 本週與上週的合約，每個是 [{ d: 日期, w: 星期幾, m: 到期月份, k: 履約價, v: 價平和 }, ...]
+const DOW = '日一二三四五六';
+function weekPair() {
+  const runs = [];
+  for (const d of Object.keys(straddle).sort()) {
+    const r = straddle[d][atmExp];
+    if (d > cur.date || !r) continue;
+    if (runs.at(-1)?.[0].m !== r[0]) runs.push([]);
+    runs.at(-1).push({ d, w: new Date(d + 'T00:00Z').getUTCDay(), m: r[0], k: r[1], v: r[2] });
   }
+  return [runs.at(-1), runs.at(-2)];
+}
+// 上週那一天的每分鐘成交。有才畫，第一次用到時下載，下載完重畫
+const weekFiles = new Map();
+function weekTicks(ref) {
+  if (!ref) return null;
+  if (!weekFiles.has(ref.d)) {
+    weekFiles.set(ref.d, null);
+    getJSON(`data/days/${ref.d}.json`).then(x => { weekFiles.set(ref.d, x); atm(); }).catch(() => {});
+  }
+  const x = weekFiles.get(ref.d);
+  return (x?.atm?.[ref.m] || x?.week?.[ref.m])?.t || null;
+}
+function drawAtmLine() {
+  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤'], ['week', '與上週比']];
+  $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
   $('atm-k').textContent = x ? `${$('exp2').value}　${x.k}` : '';
-  // 只有當天最近到期的那個合約才能跟 20 日平均比
-  const same = hist.at(-1), avg = same?.[0] === cur.date && same[1] === $('exp2').value ? same[4] : null;
+  $('atm-week').innerHTML = $('t-week').innerHTML = '';
+  // 只有當天最近到期的合約才有上週可以比
+  const [now, was] = weekPair(), same = now && now.at(-1).d === cur.date && now[0].m === $('exp2').value, ref = same && was?.find(r => r.w === now.at(-1).w);
+  if (ref) {
+    const a = now.at(-1).v, g = a - ref.v;
+    $('atm-week').innerHTML = `<span>結算價 <b>${f(a, 0)}</b></span><span>上週${DOW[ref.w]} ${esc(ref.m)} <b>${f(ref.v, 0)}</b></span><span class="${cl(g)}">${sg(g, 0)} 點（${sg(g / ref.v * 100, 1)}%）</span>`;
+  }
+  if (atmTab === 'week') {
+    if (!now || !was) return empty('c-atm', '<p class="note">還沒有上週的合約可以比較。</p>');
+    // 合約成為最近到期後的每個交易日，依星期幾對齊
+    const order = atmExp === 'F' ? [5, 1, 2, 3, 4] : [3, 4, 5, 1, 2], at = (rows, w) => rows.find(r => r.w === w)?.v ?? null;
+    $('atm-k').textContent = '結算價';
+    plot('c-atm', order, [{ name: `本週 ${now[0].m}`, color: 'var(--blue)', v: order.map(w => at(now, w)), digits: 1, unit: ' 點' }, { name: `上週 ${was[0].m}`, color: 'var(--pink)', v: order.map(w => at(was, w)), digits: 1, unit: ' 點' }], { tickAt: [0, 1, 2, 3, 4], name: i => '週' + DOW[order[i]] });
+    $('t-week').innerHTML = table(['', '本週', '上週', '增減', '增減率'], order.map(w => { const a = at(now, w), b = at(was, w); return ['週' + DOW[w], f(a, 0), f(b, 0), col(diff(a, b)), ok(a) && b ? col((a / b - 1) * 100, 1, '%') : '—']; }));
+    return;
+  }
   if (!x?.t) return empty('c-atm', '<p class="note">這一天沒有每分鐘的成交資料，從 12/28 收盤後開始累積。</p>');
   if (!x.t[0].length && !x.t[1].length) return empty('c-atm', '<p class="note">這一檔當天沒有成交。</p>');
   const from = atmTab === 'day' ? NIGHT : 0, n = NIGHT + 300 - from, slots = Array.from({ length: n }, (_, i) => from + i);
   // 沒有成交的分鐘沿用上一筆成交價。價平和要買權和賣權都成交過才算得出來
   const line = side => { const at = new Map(side.map(r => [r[0], r[1]])); let last = null; return slots.map(i => last = at.get(i) ?? last); };
-  const c = line(x.t[0]), p = line(x.t[1]), sum = c.map((v, i) => ok(v) && ok(p[i]) ? v + p[i] : null), pt = v => f(v, v % 1 ? 1 : 0);
+  const both = (a, b) => a.map((v, i) => ok(v) && ok(b[i]) ? v + b[i] : null), old = weekTicks(ref), oldSum = old ? both(line(old[0]), line(old[1])) : null, past = oldSum?.some(ok) ? oldSum : null, flat = ref && !past ? ref.v : null;
+  const c = line(x.t[0]), p = line(x.t[1]), sum = both(c, p), pt = v => f(v, v % 1 ? 1 : 0);
   if (!sum.some(ok)) return empty('c-atm', `<p class="note">${from ? '日盤' : '全日盤'}只有${c.some(ok) ? '買權' : p.some(ok) ? '賣權' : '零星'}成交，算不出價平和。</p>`);
   // 成交量：日盤每分鐘一根，全日盤每 5 分鐘一根
   const w = from ? 1 : 5, vol = [0, 1].map(k => { const a = Array(Math.ceil(n / w)).fill(0); x.t[k].forEach(r => { if (r[0] >= from) a[Math.floor((r[0] - from) / w)] += r[2]; }); return a; });
   const marks = (from ? [[15, '09:00'], [75, '10:00'], [135, '11:00'], [195, '12:00'], [255, '13:00']] : TX_DAY.marks);
   mount('c-atm', (svg, tip, W, H) => {
-    const L = 48, R = 12, T = 10, B = 22, H1 = (H - B) * .7, V0 = H1 + 18, V1 = H - B, step = (W - L - R) / (n - 1), X = i => L + i * step, a = scale([...sum, avg]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
+    const L = 48, R = 12, T = 10, B = 22, H1 = (H - B) * .7, V0 = H1 + 18, V1 = H - B, step = (W - L - R) / (n - 1), X = i => L + i * step, a = scale([...sum, ...(past || []), flat]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
     const vm = Math.max(...vol[0].map((v, i) => v + vol[1][i]), 1), VY = v => V1 - v / vm * (V1 - V0);
     let s = a.ticks.map(t => `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${f(t, 0)}</text>`).join(''), lastX = -99;
     marks.forEach(([i, t]) => { s += `<path d="M${X(i)},${T}V${V1}" stroke="var(${!from && i === NIGHT ? '--mute' : '--line'})"/>`; if (X(i) - lastX > 40) { s += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${t}</text>`; lastX = X(i); } });
@@ -684,12 +715,13 @@ function drawAtmLine() {
     const wide = Math.max(1, step * w * .7), at = i => X(Math.min(n - 1, i * w + (w - 1) / 2)).toFixed(1);
     s += `<path d="${vol[0].map((v, i) => v ? `M${at(i)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--up)" stroke-width="${wide}"/><path d="${vol[1].map((v, i) => v ? `M${at(i)},${VY(vol[0][i]).toFixed(1)}V${VY(vol[0][i] + v).toFixed(1)}` : '').join('')}" stroke="var(--down)" stroke-width="${wide}"/>`;
     s += `<path d="M${sum.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--blue)" stroke-width="2" stroke-linejoin="round"/>`;
-    if (ok(avg)) s += `<path d="M${L},${Y(avg).toFixed(1)}H${W - R}" stroke="var(--pink)" stroke-width="1.8" stroke-dasharray="6 4"/>`;
+    if (ok(flat)) s += `<path d="M${L},${Y(flat).toFixed(1)}H${W - R}" stroke="var(--pink)" stroke-width="1.8" stroke-dasharray="6 4"/>`;
+    if (past) s += `<path d="M${past.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--pink)" stroke-width="1.8" stroke-linejoin="round"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, step, n, L, W, i => { const k = Math.floor(i / w); return `${TX_DAY.time(slots[i])}<br>價平和 ${pt(sum[i])} 點<br>買權 ${pt(c[i])}　賣權 ${pt(p[i])}<br>${w > 1 ? `${w} 分鐘` : ''}成交 買權 ${f(vol[0][k], 0)} 口　賣權 ${f(vol[1][k], 0)} 口`; });
+    hover(svg, tip, L, step, n, L, W, i => { const k = Math.floor(i / w); return `${TX_DAY.time(slots[i])}<br>價平和 ${pt(sum[i])} 點${past ? `<br>上週同時 ${pt(past[i])} 點` : ''}<br>買權 ${pt(c[i])}　賣權 ${pt(p[i])}<br>${w > 1 ? `${w} 分鐘` : ''}成交 買權 ${f(vol[0][k], 0)} 口　賣權 ${f(vol[1][k], 0)} 口`; });
   });
   const real = sum.filter(ok);
-  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span>${ok(avg) ? `<span><span class="dot" style="background:var(--pink)"></span>${name.slice(0, 2)} 20 日平均 ${f(avg, 0)}</span>` : ''}<span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
+  $('c-atm').insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>價平和 ${pt(real.at(-1))}</span>${ref ? `<span><span class="dot" style="background:var(--pink)"></span>上週${DOW[ref.w]} ${esc(ref.m)} ${past ? '同時' : `結算 ${f(ref.v, 0)}`}</span>` : ''}<span><span class="dot" style="background:var(--up)"></span>買權成交量</span><span><span class="dot" style="background:var(--down)"></span>賣權成交量</span></div>`);
 }
 // 由契約代碼推算到期日：無代碼是第三個週三，W 是第幾個週三，F 是第幾個週五
 function expiry(m) {

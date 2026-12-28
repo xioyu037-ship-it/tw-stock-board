@@ -40,7 +40,7 @@ INTRADAY_DAYS = 20   # 回補幾天的分時走勢與分 K
 KLINE_MONTHS = 24    # 日 K 回補幾個月
 FUTURES_DAYS = 400   # 期貨與選擇權的每日紀錄保留幾天（日曆天），約 13 個月份合約
 FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會重新整理
-STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日，20 日平均線要往前多算 19 天
+STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日
 KEEP_WEEKS = 104     # 大戶持股保留幾週
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
@@ -737,8 +737,12 @@ def openapi_option_ticks():
 def save_option_ticks(path, source, label):
     """補上某一天價平選擇權的當日走勢。檔案很大，已經有了就不讀取。"""
     day = load(path, {})
-    targets = {m: a["k"] for m, a in (day.get("atm") or {}).items()}
-    if not targets or all("t" in a for a in day["atm"].values()):
+    # 網站開始存報價之前的日子，用價平和歷史裡的合約與履約價，給「與上週比」使用
+    key = "atm" if day.get("atm") else "week"
+    if day and key == "week" and "week" not in day:
+        day["week"] = {m: {"k": k} for m, k, _ in load(DATA / "straddle.json", {}).get(path.stem, {}).values()}
+    targets = {m: a["k"] for m, a in (day.get(key) or {}).items()}
+    if not targets or all("t" in a for a in day[key].values()):
         return
     found = attempt(label, lambda: build_option_ticks(source(), targets))
     if not found:
@@ -747,7 +751,7 @@ def save_option_ticks(path, source, label):
         log(f"  {label}：檔案是 {found[0]}，與 {path.stem} 不同，略過")
         return
     for m, t in found[1].items():
-        day["atm"][m]["t"] = t
+        day[key][m]["t"] = t
     save(path, day)
     log(f"  已更新 {found[0]} 價平選擇權走勢")
 
