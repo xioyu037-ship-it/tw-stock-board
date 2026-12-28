@@ -70,7 +70,7 @@ button.th:hover{background:var(--head)}button.th[aria-pressed=true]{background:c
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.bar .tabs{border:0;margin:0}
 #q{flex:1 1 180px;max-width:280px;font-size:16px}
 .note{font-size:13px;color:var(--mute);margin:8px 0 0}
-.sm{min-height:32px;padding:0 10px;font-size:13px}
+.sm{min-height:32px;padding:0 10px;font-size:13px}.btns{display:flex;gap:6px}a.sm{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:4px;color:var(--blue);text-decoration:none}a.sm:hover{background:var(--head)}
 .per{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-bottom:8px}.per button{flex:none;min-height:36px;padding:0 5px;font-size:13px}
 .kbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;min-height:36px;margin-top:4px}.kbar .r{margin-left:auto;display:flex;gap:6px}.kbar button{min-width:36px}
 .k svg{cursor:grab;touch-action:pan-y}.card.full .ch.tall svg{height:min(62vh,560px)}
@@ -102,10 +102,12 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 
 <section id="market"><h2>台股大盤</h2>
 <div class="grid">
-<div class="card half"><div class="top"><h3>加權指數</h3><button class="sm" data-zoom="tw">放大</button></div><div class="line" id="tw"></div><div class="tabs per" id="p-tw" role="group" aria-label="加權指數圖表週期"></div><div class="ch tall" id="c-tw"></div></div>
-<div class="card half"><div class="top"><h3>台指期（全日盤）</h3><button class="sm" data-zoom="txf">放大</button></div><div class="line" id="txf"></div><div class="tabs per" id="p-txf" role="group" aria-label="台指期圖表週期"></div><div class="ch tall" id="c-txf"></div></div>
+<div class="card half"><div class="top"><h3>加權指數</h3><span class="btns"><a class="sm" href="https://tw.stock.yahoo.com/quote/%5ETWII" target="_blank" rel="noopener">即時行情 ↗</a><button class="sm" data-zoom="tw">放大</button></span></div><div class="line" id="tw"></div><div class="tabs per" id="p-tw" role="group" aria-label="加權指數圖表週期"></div><div class="ch tall" id="c-tw"></div></div>
+<div class="card half"><div class="top"><h3>台指期（全日盤）</h3><span class="btns"><a class="sm" href="https://mis.taifex.com.tw/futures/" target="_blank" rel="noopener">即時行情 ↗</a><button class="sm" data-zoom="txf">放大</button></span></div><div class="line" id="txf"></div><div class="tabs per" id="p-txf" role="group" aria-label="台指期圖表週期"></div><div class="ch tall" id="c-txf"></div></div>
 <div class="card half"><div class="top"><h3>台指期（日盤）與加權指數價差</h3><button class="sm" data-zoom="gap">放大</button></div><div class="line" id="gap"></div><div class="tabs per" id="p-gap" role="group" aria-label="價差圖表期間"></div><div class="ch tall" id="c-gap"></div></div>
 <div class="card half"><div class="top"><h3>櫃買指數</h3><button class="sm" data-zoom="otc">放大</button></div><div class="line" id="otc"></div><div class="tabs per" id="p-otc" role="group" aria-label="櫃買指數圖表週期"></div><div class="ch tall" id="c-otc"></div></div>
+<div class="card half"><div class="top"><h3>加權指數振幅</h3><button class="sm" data-zoom="atw">放大</button></div><div class="line" id="a-tw"></div><div class="tabs per" id="p-a-tw" role="group" aria-label="加權指數振幅期間"></div><div class="ch tall" id="c-a-tw"></div><div id="t-a-tw"></div></div>
+<div class="card half"><div class="top"><h3>台指期（全日盤）振幅</h3><button class="sm" data-zoom="atxf">放大</button></div><div class="line" id="a-txf"></div><div class="tabs per" id="p-a-txf" role="group" aria-label="台指期（全日盤）振幅期間"></div><div class="ch tall" id="c-a-txf"></div><div id="t-a-txf"></div></div>
 </div><div class="tiles" id="tiles"></div></section>
 
 <section id="inst"><h2>三大法人</h2><div class="grid">

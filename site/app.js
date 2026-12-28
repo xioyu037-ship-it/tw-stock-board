@@ -293,11 +293,43 @@ async function drawIndex(key) {
 const upTo = rows => rows.filter(r => (r.date || r[0]) <= cur.date);
 const headline = (v, g, extra = '', d = 2) => `<span class="big ${cl(g)}">${f(v, d)}</span><span class="${cl(g)}">${tri(g)} ${f(Math.abs(g), d)}　${sg(g / (v - g) * 100)}%</span>${extra}`;
 
+/* ---------- 每日振幅 ---------- */
+const AMP_N = 20, ampDays = { tw: 20, txf: 20 };   // AMP_N 是移動平均的天數
+async function amplitude(key) {
+  const day = cur.date, tx = key === 'txf', dg = tx ? 0 : 2, id = 'c-a-' + key;
+  try { tx ? klineTx ||= await getJSON('data/kline-tx.json') : kline ||= await getJSON('data/kline.json'); } catch { return empty(id); }
+  if (cur.date !== day) return;
+  // 振幅 = 當日最高 - 最低；百分比以前一日收盤為分母
+  const k = ((tx ? klineTx : kline).day || []).filter(r => r[0] <= day && ok(r[2]) && ok(r[3]));
+  const rows = k.map((r, i) => ({ d: r[0], v: r[2] - r[3], p: i ? (r[2] - r[3]) / k[i - 1][4] * 100 : null }));
+  const mean = a => a.length === AMP_N && a.every(ok) ? a.reduce((x, y) => x + y, 0) / AMP_N : null;
+  rows.forEach((r, i) => { const w = rows.slice(Math.max(0, i + 1 - AMP_N), i + 1); r.avg = mean(w.map(x => x.v)); r.avgP = mean(w.map(x => x.p)); });
+  const now = rows.at(-1)?.d === day ? rows.at(-1) : null, t = ampDays[key];
+  $('a-' + key).innerHTML = now ? `<span class="big">${f(now.v, dg)}</span><span>點${ok(now.p) ? `　${f(now.p)}%` : ''}</span>${ok(now.avg) ? `<span class="r">${AMP_N} 日平均 ${f(now.avg, dg)}</span>` : ''}` : '';
+  $('p-a-' + key).innerHTML = [20, 60, 120].map(n => `<button data-a="${key}" data-at="${n}" aria-pressed="${n === t}">${n}日</button>`).join('');
+  $('t-a-' + key).innerHTML = '';
+  const show = rows.slice(-t);
+  if (show.length < 2) return empty(id);
+  mount(id, (svg, tip, W, H) => {
+    const L = 48, R = 12, T = 10, B = 22, n = show.length, band = (W - L - R) / n, X = i => L + band * (i + .5), a = scale(show.flatMap(r => [r.v, r.avg]), true), Y = z => T + (a.hi - z) / (a.hi - a.lo) * (H - T - B), every = Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 64)));
+    let s = a.ticks.map(z => `<path d="M${L},${Y(z)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(z) + 4}" text-anchor="end">${short(z)}</text>`).join('');
+    show.forEach((r, i) => { if ((n - 1 - i) % every === 0) s += `<text x="${Math.min(X(i), W - 18)}" y="${H - 5}" text-anchor="middle">${md(r.d)}</text>`; });
+    s += `<path d="${show.map((r, i) => `M${X(i).toFixed(1)},${H - B}V${Y(r.v).toFixed(1)}`).join('')}" stroke="var(--blue)" opacity=".6" stroke-width="${Math.min(16, band * .68).toFixed(2)}"/>`;
+    const line = show.map((r, i) => ok(r.avg) ? `${X(i).toFixed(1)},${Y(r.avg).toFixed(1)}` : null).filter(Boolean);
+    if (line.length > 1) s += `<path d="M${line.join('L')}" fill="none" stroke="var(--pink)" stroke-width="2" stroke-linejoin="round"/>`;
+    svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
+    hover(svg, tip, L, band, n, X(0), W, i => `${slash(show[i].d)}<br>振幅 ${f(show[i].v, dg)} 點${ok(show[i].p) ? `（${f(show[i].p)}%）` : ''}${ok(show[i].avg) ? `<br>${AMP_N} 日平均 ${f(show[i].avg, dg)} 點` : ''}`);
+  });
+  $(id).insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>每日振幅</span><span><span class="dot" style="background:var(--pink)"></span>${AMP_N} 日移動平均</span></div>`);
+  const two = (x, y) => `${x}<br><small class="mute">${y}</small>`;
+  const end = rows.at(-1), last = rows.slice(-AMP_N), hi = last.reduce((a, r) => r.v > a.v ? r : a), lo = last.reduce((a, r) => r.v < a.v ? r : a);
+  if (ok(end.avg)) $('t-a-' + key).innerHTML = table([`${AMP_N} 日平均`, '比前一日', `${AMP_N} 日最大`, `${AMP_N} 日最小`], [[two(f(end.avg, dg), ok(end.avgP) ? f(end.avgP) + '%' : ''), col(diff(end.avg, rows.at(-2)?.avg), 1), two(f(hi.v, dg), md(hi.d)), two(f(lo.v, dg), md(lo.d))]]);
+}
 function market(tr) {
   const t = cur.taiex, b = cur.breadth, i = cur.inst, g = cur.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
   view.tw.off = view.otc.off = view.txf.off = 0;
-  drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart();
+  drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart(); amplitude('tw'); amplitude('txf');
   const x = txNow();
   $('txf').innerHTML = x ? headline(x[1], x[2], `<span class="r">${esc(x[0])}</span>`, 0) : '';
   const last = upTo(site.otc || []).at(-1);
@@ -612,7 +644,8 @@ $('deriv').onclick = e => {
 $('market').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { k, p, z, zoom, g } = b.dataset;
+  const { k, p, z, zoom, g, a, at } = b.dataset;
+  if (at) { ampDays[a] = +at; amplitude(a).then(() => $('p-a-' + a).querySelector(`[data-at="${at}"]`)?.focus({ preventScroll: true })); return; }
   if (g) { gapTab = g; gapChart(); $('p-gap').querySelector(`[data-g="${g}"]`).focus({ preventScroll: true }); return; }
   if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); b.textContent = on ? '縮小' : '放大'; return; }
   if (p) {
