@@ -151,16 +151,25 @@ const NIGHT = 840;                  // 台指期夜盤 15:00-05:00 的分鐘數�
 const txMinute = i => i < NIGHT ? (900 + i) % 1440 : 525 + i - NIGHT;
 const TW_DAY = { marks: [10, 11, 12, 13].map(h => [(h - 9) * 60, h + ':00']), time: i => hm(540 + i), vol: v => `${f(v / 100, 1)} 億`, digits: 2, name: '加權指數', from: 1 };
 const TX_DAY = { marks: [[180, '18:00'], [360, '21:00'], [540, '00:00'], [720, '03:00'], [NIGHT, '08:45'], [NIGHT + 195, '12:00']], time: i => `${i < NIGHT ? '夜盤' : '日盤'} ${hm(txMinute(i))}`, vol: v => `${f(v, 0)} 口`, digits: 0, split: NIGHT, name: '台指期', from: 0 };
+// 櫃買指數沒有免費的盤中資料，用同一種畫法畫近 60 個交易日。rows 的第一筆是起算基準
+function otcDays(id, rows) {
+  const show = rows.slice(1);
+  if (show.length < 2) return empty(id);
+  const day = i => show[i][0], marks = show.map((r, i) => [i, md(r[0])]).filter(m => m[0] % 10 === 5);
+  intraday(id, { index: show.map(r => r[1]), value: show.map(r => r[6] ?? 0) }, rows[0][1], { marks, digits: 2, name: '櫃買指數', daily: true,
+    tip: i => `${slash(day(i))}<br>櫃買指數 ${f(show[i][1])}（${sg((show[i][1] / rows[i][1] - 1) * 100)}%）${ok(show[i][6]) ? `<br>成交 ${f(show[i][6] / E, 0)} 億` : ''}` });
+  $(id).insertAdjacentHTML('beforeend', `<p class="note">虛線是 ${md(rows[0][0])} 收盤，右邊的 % 從那天起算。下方是每日成交金額。</p>`);
+}
 function intraday(id, d, prev, o = TW_DAY) {
   const first = d.index.findIndex(ok), p = d.index.map(v => ok(v) ? v : d.index[first]), vol = d.value;
   // 日成本均線：從開盤累計，每分鐘價格以成交量加權平均（加權指數用成交金額）。加權指數第 0 筆是昨收，不列入
   let paid = 0, amount = 0;
-  const cost = p.map((v, i) => { if (i >= o.from && vol[i] > 0) { paid += v * vol[i]; amount += vol[i]; } return amount ? paid / amount : null; });
+  const cost = p.map((v, i) => { if (!o.daily && i >= o.from && vol[i] > 0) { paid += v * vol[i]; amount += vol[i]; } return amount ? paid / amount : null; });
   mount(id, (svg, tip, W, H) => {
     const L = 52, R = 56, T = 10, B = 22, H1 = (H - B) * .72, V0 = H1 + 16, V1 = H - B, n = p.length, step = (W - L - R) / (n - 1), X = i => L + i * step;
     const a = scale([...p, prev]), Y = v => T + (a.hi - v) / (a.hi - a.lo) * (H1 - T);
-    const vm = Math.max(...vol.slice(1, -1), 1), VY = v => V1 - Math.min(1, v / vm) * (V1 - V0);
-    let s = a.ticks.map(t => { const c = t > prev ? 'var(--up)' : t < prev ? 'var(--down)' : 'var(--mute)'; return `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end" style="fill:${c}">${f(t, 0)}</text><text x="${W - R + 6}" y="${Y(t) + 4}" style="fill:${c}">${sg((t / prev - 1) * 100)}%</text>`; }).join('');
+    const vm = Math.max(...(o.daily ? vol : vol.slice(1, -1)), 1), VY = v => V1 - Math.min(1, v / vm) * (V1 - V0);
+    let s = a.ticks.map(t => { const c = t > prev ? 'var(--up)' : t < prev ? 'var(--down)' : 'var(--mute)'; return `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end" style="fill:${c}">${f(t, 0)}</text><text x="${W - R + 6}" y="${Y(t) + 4}" style="fill:${c}">${sg((t / prev - 1) * 100, o.daily ? 1 : 2)}%</text>`; }).join('');
     let lastX = -99;
     o.marks.forEach(([i, t]) => { s += `<path d="M${X(i)},${T}V${V1}" stroke="var(${i === o.split ? '--mute' : '--line'})"/>`; if (X(i) - lastX > 40) { s += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${t}</text>`; lastX = X(i); } });
     const line = p.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('L');
@@ -169,14 +178,14 @@ function intraday(id, d, prev, o = TW_DAY) {
     if (cost.some(ok)) s += `<path d="M${cost.map((v, i) => ok(v) ? `${X(i).toFixed(1)},${Y(v).toFixed(1)}` : null).filter(Boolean).join('L')}" fill="none" stroke="var(--pink)" stroke-width="1.8" stroke-linejoin="round"/>`;
     s += `<path d="${vol.map((v, i) => v > 0 ? `M${X(i).toFixed(1)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--amber)" stroke-width="${Math.max(1, step * .7)}"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, step, n, L, W, i => `${o.time(i)}<br>${o.name} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）${ok(cost[i]) ? `<br>日成本均線 ${f(cost[i], o.digits)}` : ''}<br>成交 ${o.vol(vol[i])}`);
+    hover(svg, tip, L, step, n, L, W, o.tip || (i => `${o.time(i)}<br>${o.name} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）${ok(cost[i]) ? `<br>日成本均線 ${f(cost[i], o.digits)}` : ''}<br>成交 ${o.vol(vol[i])}`));
   });
   if (cost.some(ok)) $(id).insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>${o.name}</span><span><span class="dot" style="background:var(--pink)"></span>日成本均線 ${f(cost.at(-1), o.digits)}</span></div>`);
 }
 
 /* ---------- K 線 ---------- */
 const PERIODS = { tw: [['line', '走勢'], ['5', '5分K'], ['15', '15分K'], ['30', '30分K'], ['60', '60分K'], ['D', '日K'], ['W', '週K'], ['M', '月K']],
-  otc: [['line', '走勢'], ['D', '日K'], ['W', '週K'], ['M', '月K']] };
+  otc: [['line', '近60日'], ['D', '日K'], ['W', '週K'], ['M', '月K']] };
 PERIODS.txf = PERIODS.tw;
 const MA = [[5, 'var(--amber)'], [20, 'var(--blue)'], [60, 'var(--pink)']];
 const period = { tw: 'line', otc: 'line', txf: 'line' }, view = { tw: {}, otc: {}, txf: {} };
@@ -208,7 +217,7 @@ function bars(key, p) {
   }
   const raw = key === 'tw' ? (kline?.day || []).map(r => ({ d: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: ok(r[5]) ? r[5] / E : null }))
     : key === 'txf' ? (klineTx?.day || []).map(r => ({ d: r[0], o: r[1], h: r[2], l: r[3], c: r[4], v: r[5] }))
-    : (site.otc || []).map(r => ({ d: r[0], o: r[3], h: r[4], l: r[5], c: r[1], v: null }));
+    : (site.otc || []).map(r => ({ d: r[0], o: r[3], h: r[4], l: r[5], c: r[1], v: ok(r[6]) ? r[6] / E : null }));
   const day = raw.filter(b => b.d <= cur.date && [b.o, b.h, b.l, b.c].every(ok)).map(b => ({ ...b, to: b.d }));
   if (p === 'D') return day.map(b => ({ ...b, name: slash(b.d) }));
   return merge(day, b => p === 'W' ? monday(b.d) : b.d.slice(0, 7)).map(b => ({ ...b, name: b.d === b.to ? slash(b.d) : `${slash(b.d)}–${md(b.to)}` }));
@@ -311,7 +320,8 @@ async function drawIndex(key) {
       if (k !== today) $(id).insertAdjacentHTML('beforeend', `<p class="note">${md(today.date)} 的每分鐘走勢還沒公布，先顯示 ${md(k.date)} 的資料。${md(today.date)} 的收盤價可以看日K。</p>`);
       return;
     }
-    const m = key === 'txf' ? upTo(futRows).slice(-60).map(r => [r.date, r.tx?.[1]]) : upTo(key === 'tw' ? site.market : site.otc || []).slice(-60);
+    if (key === 'otc') return otcDays(id, upTo(site.otc || []).slice(-61));
+    const m = key === 'txf' ? upTo(futRows).slice(-60).map(r => [r.date, r.tx?.[1]]) : upTo(site.market).slice(-60);
     return plot(id, m.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: m.map(r => r[1]), digits: 2 }], { fill: true, legend: false });
   }
   if (key === 'tw' && !kline) {
@@ -372,7 +382,7 @@ function market(tr) {
   const last = upTo(site.otc || []).at(-1);
   const otcOk = last && (last[0] === cur.date || olds.length);
   mark(headOf('otc'), otcOk ? last[0] : null);
-  $('otc').innerHTML = otcOk ? headline(last[1], last[2]) : '';
+  $('otc').innerHTML = otcOk ? headline(last[1], last[2], ok(last[6]) ? `<span class="r">${f(last[6] / E, 0)} 億</span>` : '') : '';
 
   const front = x, pd = having(d => d.fut?.pc), pc = pd?.fut.pc, on = d => d ? `<em class="${d === today ? 'day' : 'old'}">${md(d.date)}</em>` : '';
   $('tiles').innerHTML = [

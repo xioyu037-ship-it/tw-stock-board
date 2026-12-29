@@ -863,6 +863,24 @@ def fetch_otc():
     return out
 
 
+def fetch_otc_value(start, end):
+    """櫃買指數日線加上成交金額（元）：[日期, 收盤, 漲跌, 開, 高, 低, 成交金額]，櫃買的開放資料沒有金額歷史"""
+    return [[r["date"], r["close"], r["spread"], r["open"], r["max"], r["min"], r["Trading_money"]]
+            for r in finmind("TaiwanStockPrice", "TPEx", start, end) if r["close"]]
+
+
+def update_otc_index(old, today):
+    """櫃買指數日線。指數以櫃買中心為準，成交金額用 FinMind，第一次會補齊全部日期。"""
+    rows = {r[0]: r for r in old}
+    rows.update({r[0]: r + (rows.get(r[0]) or [])[6:] for r in attempt("櫃買指數", fetch_otc) or []})
+    done = [d for d in rows if len(rows[d]) > 6]
+    # 櫃買中心只給當月，更早的日線由 FinMind 補齊約 4 年，週K、月K 才夠畫
+    start = (date.fromisoformat(max(done)) - timedelta(days=10) if done else today - timedelta(days=1500)).isoformat()
+    for r in attempt("櫃買成交金額", fetch_otc_value, start, today.isoformat()) or []:
+        rows[r[0]] = rows.get(r[0], r)[:6] + r[6:]
+    return rows
+
+
 def otc_rows(name):
     """櫃買中心開放資料的每檔資料，只有最新一天：(日期, [每檔])"""
     rows = [x for x in request(TPEX + name) if re.match(r"\d", text(x["SecuritiesCompanyCode"]))]
@@ -1282,8 +1300,7 @@ def main():
     update_straddle(market)
 
     log("櫃買指數")
-    otc = {r[0]: r for r in old.get("otc", [])}
-    otc.update({r[0]: r for r in attempt("櫃買指數", fetch_otc) or []})
+    otc = update_otc_index(old.get("otc", []), today)
 
     log("上櫃融資融券與外資買賣超")
     attempt("上櫃融資融券", update_otc, "marginOtc", fetch_otc_margin)
