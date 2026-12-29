@@ -63,7 +63,7 @@ function mount(id, draw) {
   ro.observe(el);
   charts.get(el)();
 }
-function empty(id, text = NONE) { const el = $(id); charts.delete(el); el.classList.remove('k'); el.innerHTML = text; }
+function empty(id, text = NONE) { const el = $(id); if (PERIODS[id.slice(2)]) Draw.detach(id.slice(2)); charts.delete(el); el.classList.remove('k'); el.innerHTML = text; }
 const WAIT = '<p class="note">資料還不到兩天，走勢圖會在下次更新後出現。</p>';
 function scale(values, zero) {
   const v = values.filter(ok);
@@ -157,10 +157,11 @@ function otcDays(id, rows) {
   if (show.length < 2) return empty(id);
   const day = i => show[i][0], marks = show.map((r, i) => [i, md(r[0])]).filter(m => m[0] % 10 === 5);
   intraday(id, { index: show.map(r => r[1]), value: show.map(r => r[6] ?? 0) }, rows[0][1], { marks, digits: 2, name: '櫃買指數', daily: true,
-    tip: i => `${slash(day(i))}<br>櫃買指數 ${f(show[i][1])}（${sg((show[i][1] / rows[i][1] - 1) * 100)}%）${ok(show[i][6]) ? `<br>成交 ${f(show[i][6] / E, 0)} 億` : ''}` });
+    tip: i => `${slash(day(i))}<br>櫃買指數 ${f(show[i][1])}（${sg((show[i][1] / rows[i][1] - 1) * 100)}%）${ok(show[i][6]) ? `<br>成交 ${f(show[i][6] / E, 0)} 億` : ''}` },
+    { group: 'day', keys: show.map(r => r[0]), label: i => slash(day(i)) });
   $(id).insertAdjacentHTML('beforeend', `<p class="note">虛線是 ${md(rows[0][0])} 收盤，右邊的 % 從那天起算。下方是每日成交金額。</p>`);
 }
-function intraday(id, d, prev, o = TW_DAY) {
+function intraday(id, d, prev, o = TW_DAY, dw = null) {
   const first = d.index.findIndex(ok), p = d.index.map(v => ok(v) ? v : d.index[first]), vol = d.value;
   // 日成本均線：從開盤累計，每分鐘價格以成交量加權平均（加權指數用成交金額）。加權指數第 0 筆是昨收，不列入
   let paid = 0, amount = 0;
@@ -179,6 +180,8 @@ function intraday(id, d, prev, o = TW_DAY) {
     s += `<path d="${vol.map((v, i) => v > 0 ? `M${X(i).toFixed(1)},${V1}V${VY(v).toFixed(1)}` : '').join('')}" stroke="var(--amber)" stroke-width="${Math.max(1, step * .7)}"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
     hover(svg, tip, L, step, n, L, W, o.tip || (i => `${o.time(i)}<br>${o.name} ${f(p[i], o.digits)}（${sg((p[i] / prev - 1) * 100)}%）${ok(cost[i]) ? `<br>日成本均線 ${f(cost[i], o.digits)}` : ''}<br>成交 ${o.vol(vol[i])}`));
+    if (dw) Draw.attach(id.slice(2), svg, { group: dw.group, keys: dw.keys, end: dw.keys.at(-1), unit: 1, digits: o.digits, label: dw.label, ohlc: p.map(v => [v]), left: L, right: W - R, top: T, bottom: H1,
+      X, Y, gx: x => (x - L) / step, py: y => a.hi - (y - T) / (H1 - T) * (a.hi - a.lo) });
   });
   if (cost.some(ok)) $(id).insertAdjacentHTML('beforeend', `<div class="leg"><span><span class="dot" style="background:var(--blue)"></span>${o.name}</span><span><span class="dot" style="background:var(--pink)"></span>日成本均線 ${f(cost.at(-1), o.digits)}</span></div>`);
 }
@@ -225,14 +228,18 @@ function bars(key, p) {
 function candles(key, all, p) {
   const id = 'c-' + key;
   if (all.length < 2) return empty(id);
-  const v = view[key], minute = /^\d+$/.test(p), hasVol = all.some(b => ok(b.v)), dg = key === 'txf' ? 0 : 2;
+  const v = view[key], minute = /^\d+$/.test(p), hasVol = all.some(b => ok(b.v)), dg = key === 'txf' ? 0 : 2, group = minute ? 'min' : 'day';
+  const keys = all.map(b => minute ? `${b.d} ${String(b.i).padStart(4, '0')}` : b.d);
   const avg = MA.map(([n]) => { let s = 0; return all.map((b, i) => { s += b.c - (i >= n ? all[i - n].c : 0); return i >= n - 1 ? s / n : null; }); });
   mount(id, (svg, tip, W, H) => {
     const L = 52, R = 10, T = 8, B = 22, H1 = hasVol ? (H - B) * .76 : H - B, V0 = H1 + 12, V1 = H - B, inner = W - L - R;
     const n = Math.max(2, Math.min(all.length, v.n || Math.max(24, Math.round(inner / 9))));
-    v.shown = n; v.off = Math.max(0, Math.min(all.length - n, v.off || 0));
+    // 畫線時可以往未來多拖三分之一，等週期線和對稱線才看得到之後的時間
+    const least = Draw.open(key) ? -Math.floor(n / 3) : 0;
+    v.shown = n; v.off = Math.max(least, Math.min(all.length - n, v.off || 0));
     const s0 = all.length - n - Math.round(v.off), show = all.slice(s0, s0 + n), band = inner / n, X = i => L + band * (i + .5);
-    const a = scale([...show.flatMap(b => [b.h, b.l]), ...avg.flatMap(m => m.slice(s0, s0 + n))]), Y = z => T + (a.hi - z) / (a.hi - a.lo) * (H1 - T);
+    const seen = [...show.flatMap(b => [b.h, b.l]), ...avg.flatMap(m => m.slice(s0, s0 + n))].filter(ok);
+    const a = scale([...seen, ...Draw.room(key, group, Math.min(...seen), Math.max(...seen))]), Y = z => T + (a.hi - z) / (a.hi - a.lo) * (H1 - T);
     let s = a.ticks.map(t => `<path d="M${L},${Y(t)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${f(t, t % 1 ? 1 : 0)}</text>`).join('');
     // 時間軸：分 K 標日期與整點，日 K 標月份，週 K 與月 K 標年月
     const marks = [], put = (i, t) => { const x = X(i); if (x < L + 16 || x > W - R - 16 || marks.some(m => Math.abs(m[0] - x) < 54)) return; marks.push([x, t]); };
@@ -253,7 +260,7 @@ function candles(key, all, p) {
     });
     s += `<path d="M${L},${V1}H${W - R}" stroke="var(--line)"/>`;
     svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
-    hover(svg, tip, L, band, n, X(0), W, i => {
+    hover(svg, tip, L, band, show.length, X(0), W, i => {
       const b = show[i], q0 = last(i), g = q0 ? b.c - q0.c : null;
       return `${b.name}<br>開 ${f(b.o, dg)}　高 ${f(b.h, dg)}<br>低 ${f(b.l, dg)}　收 ${f(b.c, dg)}` + (ok(g) ? `<br>漲跌 ${col(g, dg)}（${col(g / q0.c * 100, 2, '%')}）` : '') + (ok(b.v) ? (key === 'txf' ? `<br>成交 ${f(b.v, 0)} 口` : `<br>成交 ${f(b.v, b.v < 100 ? 1 : 0)} 億`) : '')
         + '<br>' + MA.map((m, k) => ok(avg[k][s0 + i]) ? `<span style="color:${m[1]}">MA${m[0]} ${f(avg[k][s0 + i], dg)}</span>` : '').filter(Boolean).join('<br>');
@@ -264,9 +271,11 @@ function candles(key, all, p) {
     svg.onpointerup = svg.onpointercancel = () => { v.drag = null; };
     svg.onpointermove = e => {
       if (!v.drag) return tipMove(e);
-      const off = Math.max(0, Math.min(all.length - n, v.drag.off + Math.round((e.clientX - v.drag.x) / band)));
+      const off = Math.max(least, Math.min(all.length - n, v.drag.off + Math.round((e.clientX - v.drag.x) / band)));
       if (off !== v.off) { v.off = off; redraw(); }
     };
+    Draw.attach(key, svg, { group, keys, end: minute ? all.at(-1).d : all.at(-1).to, unit: minute ? +p / 5 : { D: 1, W: 5, M: 21 }[p], digits: dg, label: i => all[i]?.name || '', ohlc: all.map(b => [b.o, b.h, b.l, b.c]),
+      left: L, right: W - R, top: T, bottom: H1, X: i => X(i - s0), Y, gx: x => (x - L) / band - .5 + s0, py: y => a.hi - (y - T) / (H1 - T) * (a.hi - a.lo) });
   });
   const el = $(id);
   el.classList.add('k');
@@ -302,6 +311,8 @@ function gapChart() {
   const show = rows.slice(-t);
   plot('c-gap', show.map(x => x[0]), line(show.map(x => x[1])), opt);
 }
+// 畫線工具用的時間：日期加上當天第幾分鐘
+const minuteKeys = (d, n, o) => ({ group: 'line', keys: Array.from({ length: n }, (_, i) => `${d} ${String(i).padStart(4, '0')}`), label: i => `${md(d)} ${o.time(i)}` });
 async function drawIndex(key) {
   const p = period[key], id = 'c-' + key;
   if (key === 'txf') {
@@ -313,15 +324,16 @@ async function drawIndex(key) {
   $('p-' + key).innerHTML = PERIODS[key].map(x => `<button data-k="${key}" data-p="${x[0]}" aria-pressed="${x[0] === p}">${x[1]}</button>`).join('');
   if (p === 'line') {
     const t = cur.taiex;
-    if (key === 'tw' && cur.intra) return intraday(id, cur.intra, t.close - t.chg);
+    if (key === 'tw' && cur.intra) return intraday(id, cur.intra, t.close - t.chg, TW_DAY, minuteKeys(cur.date, cur.intra.index.length, TW_DAY));
     const k = key === 'txf' && having(d => d.txk && txOf(d)), x = k && txOf(k);
     if (x) {
-      intraday(id, { index: k.txk.line, value: k.txk.vol }, x[1] - x[2], TX_DAY);
+      intraday(id, { index: k.txk.line, value: k.txk.vol }, x[1] - x[2], TX_DAY, minuteKeys(k.date, k.txk.line.length, TX_DAY));
       if (k !== today) $(id).insertAdjacentHTML('beforeend', `<p class="note">${md(today.date)} 的每分鐘走勢還沒公布，先顯示 ${md(k.date)} 的資料。${md(today.date)} 的收盤價可以看日K。</p>`);
       return;
     }
     if (key === 'otc') return otcDays(id, upTo(site.otc || []).slice(-61));
     const m = key === 'txf' ? upTo(futRows).slice(-60).map(r => [r.date, r.tx?.[1]]) : upTo(site.market).slice(-60);
+    Draw.detach(key);
     return plot(id, m.map(r => r[0]), [{ name: '收盤', color: 'var(--blue)', v: m.map(r => r[1]), digits: 2 }], { fill: true, legend: false });
   }
   if (key === 'tw' && !kline) {
