@@ -1,0 +1,55 @@
+name: 更新台股資料
+
+on:
+  schedule:
+    # GitHub 使用 UTC 時間，台北時間要減 8 小時
+    - cron: "47 8 * * 1-5"   # 台北 16:47：收盤行情、三大法人
+    - cron: "37 13 * * 1-5"  # 台北 21:37：補上融資融券
+    - cron: "17 17,20,23 * * 1-5"  # 台北隔天 01:17、04:17、07:17：補上期貨與選擇權
+  workflow_dispatch:          # 可在 Actions 頁面手動執行
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 抓取證交所資料
+        run: python3 update.py
+
+      # 就算有一兩項抓取失敗，也保存並發布已抓到的部分
+      - name: 保存資料
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -d site/data ]; then git add site/data; fi
+          git diff --cached --quiet || (git commit -m "更新收盤資料" && git push)
+
+      - uses: actions/upload-pages-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          path: site
+
+      # 剛打包好時 GitHub 有時還查不到打包檔，等一下再發布
+      - name: 等待打包完成
+        if: ${{ !cancelled() }}
+        run: sleep 20
+
+      - name: 發布網站
+        id: deploy
+        if: ${{ !cancelled() }}
+        uses: actions/deploy-pages@v4
