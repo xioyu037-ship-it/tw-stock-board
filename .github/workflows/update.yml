@@ -44,6 +44,11 @@ jobs:
         with:
           path: site
 
+      # 剛打包好時 GitHub 有時還查不到打包檔，等一下再發布
+      - name: 等待打包完成
+        if: ${{ !cancelled() }}
+        run: sleep 20
+
       - name: 發布網站
         id: deploy
         if: ${{ !cancelled() }}
