@@ -706,7 +706,7 @@ function futures(tr) {
   synthChart('c-oa', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call?.slice(2), o?.put?.slice(2)); }, ' 千元');
   optionTable(); large();
 
-  expiries('exp', having(d => d.chain)?.chain); chain();
+  chainMenu(); chain();
   if (!atmPick) atmExp = null;
   atmMonths(); atm();
 }
@@ -823,7 +823,30 @@ function expiry(m) {
   // 遇到休市，順延到下一個交易日
   return days.includes(d) ? d : days.find(x => x > d) || d;
 }
-const chain = () => withDay(d => d.chain, [headOf('oi')], drawChain);
+// 支撐壓力固定多留一個「前一次到期」的合約，用它到期日當天的收盤資料。expired 是 {month, day: 那一天的檔案}
+let expired = null, chainPick = null;
+async function findExpired(x) {
+  for (const d of site.days.filter(d => d < x.date).slice(0, 8)) {
+    let y = olds.find(o => o.date === d);
+    try { y ||= await getJSON(`data/days/${d}.json`); } catch { return; }
+    if (today !== x) return;   // 讀取時已經換到別天
+    const month = Object.keys(y.chain || {}).find(m => expiry(m) === d);
+    if (month) { expired = { month, day: y }; chainMenu(); if ($('exp').value === month) chain(); return; }
+  }
+}
+function chainMenu() {
+  const sel = $('exp');
+  expiries('exp', having(d => d.chain)?.chain);
+  if (expired) { sel.insertAdjacentHTML('beforeend', `<optgroup label="前一次到期"><option value="${esc(expired.month)}">${esc(expired.month)}（${md(expired.day.date)} 到期收盤）</option></optgroup>`); sel.hidden = false; }
+  if ([...sel.options].some(o => o.value === chainPick)) sel.value = chainPick;
+}
+function chain() {
+  if (!expired || $('exp').value !== expired.month) return withDay(d => d.chain, [headOf('oi')], drawChain);
+  const keep = cur;
+  cur = expired.day;
+  try { drawChain(); } finally { cur = keep; }
+  mark(headOf('oi'), expired.day.date, true);
+}
 function drawChain() {
   const all = cur.chain?.[$('exp').value];
   if (!all) { $('oi').innerHTML = NONE; $('oi-sum').innerHTML = ''; return; }
@@ -831,7 +854,7 @@ function drawChain() {
   let r = all.filter(x => Math.abs(x[0] / px - 1) <= .06 && x[1] + x[2] > 0);
   if (!r.length) r = all;
   const mx = Math.max(...r.flatMap(x => [x[1], x[2]]), 1), near = r.reduce((a, x) => Math.abs(x[0] - px) < Math.abs(a[0] - px) ? x : a, r[0]);
-  $('oi-sum').innerHTML = `<span>買權最大 <b class="up">${f(mc[0], 0)}</b></span><span>賣權最大 <b class="down">${f(mp[0], 0)}</b></span><span class="r mute">加權指數 ${f(px)}</span>`;
+  $('oi-sum').innerHTML = `<span>買權最大 <b class="up">${f(mc[0], 0)}</b></span><span>賣權最大 <b class="down">${f(mp[0], 0)}</b></span><span class="r mute">${md(cur.date)} 加權指數 ${f(px)}</span>`;
   // 未平倉前兩大畫深色，增加最多的加虛線框
   const top2 = j => r.slice().sort((a, b) => b[j] - a[j]).slice(0, 2), grow = j => r.reduce((a, x) => (x[j] || 0) > (a?.[j] || 0) ? x : a, null), T1 = top2(1), T2 = top2(2), G1 = grow(3), G2 = grow(4);
   const cell = (n, dn, big, most) => `<span><i class="${big ? 'mx' : ''}" style="width:calc((100% - var(--oi))*${(n / mx).toFixed(4)})"></i><small class="${most ? 'most' : ''}"><span>${f(n, 0)}</span>${ok(dn) ? `<em>(${dn > 0 ? '+' : ''}${f(dn, 0)})</em>` : ''}</small></span>`;
@@ -872,9 +895,9 @@ async function show(d) {
       try { back.push(await getJSON(`data/days/${o}.json`)); } catch { break; }
     }
     if ($('day').value !== d) return;
-    cur = today = x; olds = back;
+    cur = today = x; olds = back; expired = null;
   } catch { $('msg').hidden = false; $('msg').textContent = `讀不到 ${slash(d)} 的資料，請重新整理頁面。`; return; }
-  render();
+  render(); findExpired(today);
   const old = document.querySelector('main .old');
   $('msg').hidden = !old;
   if (old) $('msg').textContent = `${md(d)} 還有部分資料沒公布，黃框日期的區塊先顯示前一個交易日的資料，下次更新抓到後就會換掉。`;
@@ -882,7 +905,7 @@ async function show(d) {
 
 /* ---------- 操作 ---------- */
 $('day').onchange = e => show(e.target.value);
-$('exp').onchange = chain;
+$('exp').onchange = e => { chainPick = e.target.value; chain(); };
 $('exp2').onchange = atm;
 $('deriv').onclick = e => {
   const { u, l, atm: at, kind: kd } = e.target.dataset;
