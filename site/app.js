@@ -387,7 +387,7 @@ async function amplitude(key) {
 /* ---------- 類股成交比重 ---------- */
 // rows 是 [日期, 大盤, 電子, 金融, 航運, 其餘類股（含重電）, 重電]，單位百萬元
 const SECS = [['電子', r => r[2]], ['金融', r => r[3]], ['重電', r => r[6]], ['航運', r => r[4]], ['傳產', r => ok(r[6]) ? r[5] - r[6] : null]];
-let sectors = null, secPick = 0, secN = 60;
+let sectors = null, secPick = 0;
 function sectorShare() {
   const card = $('sec').closest('.card'), rows = (sectors?.rows || []).filter(r => r[0] <= cur.date && r[1]);
   card.hidden = !sectors;
@@ -397,9 +397,8 @@ function sectorShare() {
   const s = all[secPick], end = rows.length - 1, pc = v => ok(v) ? f(v) + '%' : '—', gap = v => ok(v) ? `<span class="${cl(v)}">${sg(v)}</span>` : '—';
   mark(headOf('sec'), rows[end]?.[0]);
   $('b-sec').innerHTML = SECS.map((x, i) => `<button data-sec="${i}" aria-pressed="${i === secPick}">${x[0]}</button>`).join('');
-  $('p-sec').innerHTML = [5, 20, 60].map(n => `<button data-secn="${n}" aria-pressed="${n === secN}">${n}日</button>`).join('');
   $('sec').innerHTML = end >= 0 ? `<span>${s.name}佔大盤 <span class="big">${pc(s.v[end])}</span></span><span>比前一日 ${gap(diff(s.v[end], s.v[end - 1]))}</span><span class="r">5 日平均 ${pc(s.m5[end])}　20 日平均 ${pc(s.m20[end])}</span>` : '';
-  const from = Math.max(0, rows.length - secN), cut = v => v.slice(from);
+  const from = Math.max(0, rows.length - 60), cut = v => v.slice(from);
   plot('c-sec', rows.slice(from).map(r => r[0]), [
     { name: '每日比重', color: 'var(--blue)', v: cut(s.v), digits: 2, unit: '%', faint: true },
     { name: '5 日平均', color: 'var(--amber)', v: cut(s.m5), digits: 2, unit: '%' },
@@ -1039,9 +1038,8 @@ $('deriv').onclick = e => {
 $('market').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { k, p, z, zoom, g, a, at, sec, secn } = b.dataset;
+  const { k, p, z, zoom, g, a, at, sec } = b.dataset;
   if (sec) { secPick = +sec; sectorShare(); $('b-sec').querySelector(`[data-sec="${sec}"]`).focus({ preventScroll: true }); return; }
-  if (secn) { secN = +secn; sectorShare(); $('p-sec').querySelector(`[data-secn="${secn}"]`).focus({ preventScroll: true }); return; }
   if (at) { ampDays[a] = +at; amplitude(a).then(() => $('p-a-' + a).querySelector(`[data-at="${at}"]`)?.focus({ preventScroll: true })); return; }
   if (g) { gapTab = g; gapChart(); $('p-gap').querySelector(`[data-g="${g}"]`).focus({ preventScroll: true }); return; }
   if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); b.textContent = on ? '縮小' : '放大'; return; }
