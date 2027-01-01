@@ -397,7 +397,7 @@ function sectorShare() {
   const s = all[secPick], end = rows.length - 1, pc = v => ok(v) ? f(v) + '%' : '—', gap = v => ok(v) ? `<span class="${cl(v)}">${sg(v)}</span>` : '—';
   mark(headOf('sec'), rows[end]?.[0]);
   $('b-sec').innerHTML = SECS.map((x, i) => `<button data-sec="${i}" aria-pressed="${i === secPick}">${x[0]}</button>`).join('');
-  $('p-sec').innerHTML = [20, 60].map(n => `<button data-secn="${n}" aria-pressed="${n === secN}">${n}日</button>`).join('');
+  $('p-sec').innerHTML = [5, 20, 60].map(n => `<button data-secn="${n}" aria-pressed="${n === secN}">${n}日</button>`).join('');
   $('sec').innerHTML = end >= 0 ? `<span>${s.name}佔大盤 <span class="big">${pc(s.v[end])}</span></span><span>比前一日 ${gap(diff(s.v[end], s.v[end - 1]))}</span><span class="r">5 日平均 ${pc(s.m5[end])}　20 日平均 ${pc(s.m20[end])}</span>` : '';
   const from = Math.max(0, rows.length - secN), cut = v => v.slice(from);
   plot('c-sec', rows.slice(from).map(r => r[0]), [
@@ -533,7 +533,7 @@ function drawEtf() {
   const cap = Object.fromEntries((etf.top || []).map((t, i) => [t[0], [i + 1, t[2]]])), label = x => x.codes.length > 1 ? x.name : `${x.name}（${x.codes[0]}）`;
   etfPick = Math.min(etfPick, etf.items.length - 1);
   $('etf-s').innerHTML = etf.items.map((x, i) => `<option value="${i}">${esc(label(x))}</option>`).join(''); $('etf-s').value = etfPick;
-  $('p-etf').innerHTML = [20, 60].map(n => `<button data-etfn="${n}" aria-pressed="${n === etfN}">${n}日</button>`).join('');
+  $('p-etf').innerHTML = [5, 20, 60].map(n => `<button data-etfn="${n}" aria-pressed="${n === etfN}">${n}日</button>`).join('');
   const item = etf.items[etfPick];
   [['ef', '外資買賣超'], ['em', '融資增減']].forEach(([id, name], j) => {
     const s = etfSeries(item, j), h = $('h-' + id);
