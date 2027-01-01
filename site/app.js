@@ -46,21 +46,6 @@ function mark(h, date, weekly = false) {
   if (!date) return;
   h.insertAdjacentHTML('beforeend', `<span class="${date === today.date || weekly ? 'day' : 'old'}">${md(date)} 資料</span>`);
 }
-// 卡片最下面的資料來源
-const FM = '<a href="https://finmindtrade.com/" target="_blank" rel="noopener">FinMind</a>', TX = '期交所';
-function source(id, html) {
-  const card = $(id).closest('.card');
-  card.querySelector('.src')?.remove();
-  if (html) card.insertAdjacentHTML('beforeend', `<p class="note src">資料來源：${html}</p>`);
-}
-function sources() {
-  const old = `${TX}，較早的日子與公布前由 ${FM} 補上`;
-  Object.entries({
-    'c-txf': `${TX}；日K、週K、月K 為 ${FM}`, 'c-gap': `${TX}、證交所；每日收盤價歷史為 ${FM}`, 'c-a-txf': `${FM}；最近的日子由${TX}逐筆成交計算`,
-    'c-otc': `櫃買中心；成交金額與較早的歷史為 ${FM}`, 'c-sec': `證交所；重電較早的歷史為 ${FM}`, 'c-ef': `證交所；較早的歷史為 ${FM}`,
-    'c-tx': old, 'c-fut': `${old}；小台、微台為 ${FM}`, 't-months': old, 'oi': `${TX}；缺前一天資料時，增減用 ${FM} 計算`, 'c-ol': old, 'c-oa': old, 't-opt': old,
-  }).forEach(([id, html]) => source(id, html));
-}
 const headOf = id => $(id).closest('.card').querySelector('h3');
 const lastRow = has => { const past = futRows.filter(r => r.date <= today.date); return olds.length ? past.findLast(has) : past.find(r => r.date === today.date && has(r)); };
 
@@ -470,7 +455,7 @@ function margins(tr) {
   withDay(d => d.margin, [headOf('t-mg'), headOf('t-mx')], () => drawMargins(tr));
   withDay(d => d.margin?.stats, [headOf('t-ms')], () => creditTable('ms', cur.margin?.stats));
   withDay(d => d.marginOtc, [headOf('t-mo')], () => creditTable('mo', cur.marginOtc?.stats));
-  drawEtf(); marginTop('tse'); marginTop('otc');
+  drawEtf(); drawActive(); marginTop('tse'); marginTop('otc');
 }
 function drawMargins(tr) {
   const d = tr.map(x => x.date), rows = (name, now, was, digits) => [name, f(now, digits), col(diff(now, was), digits), col(was ? (now / was - 1) * 100 : null, 2, '%')], head = [md(cur.date), '今日', '增減', '增減率'];
@@ -558,8 +543,32 @@ function drawEtf() {
   });
   $('t-etf').innerHTML = table(['ETF', '外資當日', `外資 ${etfN} 日`, '融資當日', `融資 ${etfN} 日`, '融資餘額'], etf.items.map((x, i) => {
     const a = etfSeries(x, 0), b = etfSeries(x, 1), size = x.codes.map(c => cap[c]).filter(Boolean);
-    return [`<button class="link" data-etf="${i}" aria-pressed="${i === etfPick}">${esc(x.name)}<small>${x.codes.map(esc).join('＋')}${size.length === 1 && x.codes.length === 1 ? `<span class="cap">　市值第 ${size[0][0]}，${f(size[0][1], 0)} 億</span>` : ''}</small></button>`, col(a.last), col(a.dates.length ? a.total : null), col(b.last), col(b.dates.length ? b.total : null), f(b.now, 0)];
+    return [`<button class="link" data-etf="${i}" aria-pressed="${i === etfPick}">${esc(x.name)}<small>${x.codes.map(esc).join('＋')}${size.length === 1 && x.codes.length === 1 ? `<span class="cap">　主動式第 ${size[0][0]}，${f(size[0][1], 0)} 億</span>` : ''}</small></button>`, col(a.last), col(a.dates.length ? a.total : null), col(b.last), col(b.dates.length ? b.total : null), f(b.now, 0)];
   }));
+}
+
+// 主動式 ETF 每日買賣：前後兩天的持股相減。rows 是 [代號, 名稱, 增減股數, 目前股數, 權重%, 估計金額]
+let active = null, actPick = 0;
+function drawActive() {
+  const card = $('t-act').closest('.card'), list = (active?.show || []).filter(c => active.etfs[c]);
+  card.hidden = !list.length;
+  if (card.hidden) return;
+  actPick = Math.min(actPick, list.length - 1);
+  $('b-act').innerHTML = list.map((c, i) => `<button data-act="${i}" aria-pressed="${i === actPick}">${esc(active.etfs[c].name.replace(/^主動/, ''))}<small>${esc(c)}</small></button>`).join('');
+  const e = active.etfs[list[actPick]], x = e.days.findLast(d => d.date <= cur.date), sum = s => x.rows.reduce((a, r) => r[2] * s > 0 ? a + Math.abs(r[5]) : a, 0) / E;
+  mark(headOf('t-act'), x?.date);
+  $('act').innerHTML = $('act-n').innerHTML = '';
+  if (!x) { $('t-act').innerHTML = `<p class="note">${!e.issuer ? '這家投信的持股資料還沒有支援。' : e.last && e.last.date <= cur.date ? `${md(e.last.date)} 是第一份持股，要再過一個交易日才能比較出買賣。` : e.days.length ? '這一天還沒有開始記錄。' : '尚未取得持股資料，下次更新會補上。'}</p>`; return; }
+  const buy = sum(1), sell = sum(-1), tw = c => /^\d{4,6}[A-Z]?$/.test(c), n = (v, c, s) => tw(c) ? (s ? sg : f)(v / 1000, v % 1000 ? 1 : 0) : (s ? sg : f)(v, 0) + ' 股';
+  const side = s => { const r = x.rows.filter(r => r[2] * s > 0); return `<div><h4>${s > 0 ? '買進' : '賣出'} ${r.length} 檔</h4>` + (r.length ? table(['股票', '增減（張）', '約（億）', '持有（張）', '權重'], r.map(([c, name, d, now, w, amt]) => {
+    const tag = !now ? '出清' : now === d ? '新增' : '';
+    return [`${stocks.some(k => k.code === c) ? `<button class="link" data-c="${esc(c)}">${esc(name)}<small>${esc(c)}</small></button>` : `<span class="nl">${esc(name)}<small>${esc(c)}</small></span>`}${tag ? `<em class="tag ${cl(d)}">${tag}</em>` : ''}`, `<span class="${cl(d)}">${n(d, c, true)}</span>`, f(Math.abs(amt) / E, 2), now ? n(now, c) : '0', now ? f(w, 2) + '%' : '—'];
+  })) : `<p class="note">沒有${s > 0 ? '買進' : '賣出'}任何股票。</p>`) + '</div>'; };
+  const u = x.unitsWas ? (x.units / x.unitsWas - 1) * 100 : null;
+  $('act').innerHTML = `<span>買進約 <b class="up">${f(buy, 1)}</b> 億</span><span>賣出約 <b class="down">${f(sell, 1)}</b> 億</span><span>買超 <b class="${cl(buy - sell)}">${sg(buy - sell, 1)}</b> 億</span><span class="r mute">共持有 ${x.n} 檔　發行單位 ${sg(u, 2)}%</span>`;
+  $('t-act').innerHTML = side(1) + side(-1);
+  const days = site.market.map(m => m[0]), gap = days.indexOf(x.date) - days.indexOf(x.from);
+  $('act-n').textContent = (gap > 1 ? `這是 ${md(x.from)} 到 ${md(x.date)} 共 ${gap} 個交易日的合計。` : '') + '增減是前後兩天公布的持股相減，金額用收盤價估算，不是實際成交價。投資人申購或贖回 ETF、股票配股或分割也會讓股數改變。不含期貨與選擇權。';
 }
 
 /* ---------- 題材資金流向 ---------- */
@@ -785,8 +794,6 @@ function futures(tr) {
   const pd = having(d => d.fut?.pc), pc = pd?.fut.pc, main = txOf(pd);
   mark(headOf('t-pc'), pd?.date);
   $('t-pc').innerHTML = pc ? table(['成交量 P/C 比', '未平倉量 P/C 比', '台指期'], [[f(pc.vol), f(pc.oi), main ? f(main[1], 0) : '—']]) : '';
-  const calc = tr.find(r => r.pc?.src);   // 從這天起未平倉比改由 FinMind 的資料計算
-  source('t-pc', calc ? `未平倉比 ${md(calc.date)} 起用 ${FM} 每日行情計算，之前是${TX}公布值；成交量比是${TX}公布值${pc?.volSrc ? `，${md(pd.date)} 還沒取得，先用 ${FM} 計算` : ''}` : TX);
   synthChart('c-ol', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call, o?.put); }, ' 口');
   synthChart('c-oa', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call?.slice(2), o?.put?.slice(2)); }, ' 千元');
   optionTable(); large();
@@ -815,21 +822,21 @@ function expiries(id, data, day = today.date) {
 }
 /* 價平選擇權：q 是 [買權, 賣權]，每邊 [開, 高, 低, 收, 結算, 量, 未平倉, 漲跌]；t 是每分鐘成交 [第幾分鐘, 價格, 口數] */
 let atmTab = 'day';
+const minuteOf = (d, m) => [d.atm?.[m], d.week?.[m]].find(a => a?.t);   // week：期交所沒有報價時，由手動下載的檔案補的走勢
 function atm() {
   const m = $('exp2').value;
   withDay(d => d.atm || d.straddle, [headOf('t-atm')], drawAtm);
-  withDay(d => atmTab === 'week' ? d.atm || straddle[d.date] : d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
+  withDay(d => atmTab === 'week' ? d.atm || straddle[d.date] : minuteOf(d, m), [headOf('c-atm')], drawAtmLine);
 }
 function drawAtm() {
   const x = cur.atm?.[$('exp2').value], y = cur.straddle?.[$('exp2').value], fm = y && (!x || x.k === y[0]);   // y：FinMind 算的 [履約價, 收盤, 結算價, 前一日結算價] 價平和
   const top = (k, sum) => `<span class="big">${k}</span><span class="mute">加權指數 ${f(cur.taiex.close)}</span><span class="r">價平和 ${sum} 點</span>`;
   $('atm').innerHTML = '';
-  source('t-atm', !x && !y ? '' : !fm ? TX : x ? `價平和用 ${FM} 每日行情計算；報價為${TX}` : `${FM} 每日行情計算`);
   if (fm && !x) {
     const px = v => ok(v) ? f(v, v % 1 ? 1 : 0) : '—', g = diff(y[1], y[3]);
     $('atm').innerHTML = top(y[0], px(y[1]));
     $('t-atm').innerHTML = table(['買權＋賣權', '價平和'], [['收盤', `<b>${px(y[1])}</b>`], ['漲跌', col(g, ok(g) && g % 1 ? 1 : 0)], ['結算價', px(y[2])], ['前一日結算價', px(y[3])]])
-      + `<p class="note">${ok(y[1]) ? '' : '這個履約價當天有一邊沒有成交，所以沒有收盤的價平和。'}買權和賣權各自的報價等${TX}公布後才會顯示，通常是隔天早上。</p>`;
+      + `<p class="note">${ok(y[1]) ? '' : '這個履約價當天有一邊沒有成交，所以沒有收盤的價平和。'}買權和賣權各自的報價等期交所公布後才會顯示，通常是隔天早上。</p>`;
     return;
   }
   if (!x) { $('t-atm').innerHTML = '<p class="note">這一天沒有報價資料。</p>'; return; }
@@ -863,11 +870,10 @@ function weekTicks(ref) {
   return (x?.atm?.[ref.m] || x?.week?.[ref.m])?.t || null;
 }
 function drawAtmLine() {
-  const x = cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤'], ['week', '與上週比']];
+  const x = minuteOf(cur, $('exp2').value) || cur.atm?.[$('exp2').value], T = [['day', '日盤'], ['all', '全日盤'], ['week', '與上週比']];
   $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
   $('atm-k').textContent = x ? `${$('exp2').value}　${x.k}` : '';
   $('atm-week').innerHTML = $('t-week').innerHTML = '';
-  source('c-atm', atmTab === 'week' ? `${FM} 每日行情計算，部分日子用${TX}資料` : `每分鐘成交為${TX}；上週的每日價平和為 ${FM} 計算`);
   // 只有當天最近到期的合約才有上週可以比
   const [now, was] = weekPair($('exp2').value), same = now && now.at(-1).d === cur.date && now[0].m === $('exp2').value, ref = same && was?.find(r => r.w === now.at(-1).w);
   if (ref) {
@@ -961,7 +967,7 @@ function drawChain() {
 function render() {
   stocks = cur.stocks.map(toStock);
   const tr = upTo(site.trend || []).slice(-TREND);
-  market(tr); institutions(); margins(tr); themes(); holders(); rank(); futures(tr); sources();
+  market(tr); institutions(); margins(tr); themes(); holders(); rank(); futures(tr);
 }
 
 async function openStock(code) {
@@ -1041,8 +1047,9 @@ $('inst').onclick = e => {
   if (b?.dataset.w) { const { w, t } = b.dataset; flowTab[w] = t; flows(w, w === 'foreign' ? 0 : 1); $('b-' + w).querySelector(`[data-t=${t}]`).focus(); }
 };
 $('margin').onclick = e => {
-  const { c, top, j, etfn, etf: pick } = e.target.closest('button')?.dataset || {};
+  const { c, top, j, etfn, etf: pick, act } = e.target.closest('button')?.dataset || {};
   if (c) return openStock(c);
+  if (act) { actPick = +act; drawActive(); $('b-act').querySelector(`[data-act="${act}"]`).focus({ preventScroll: true }); }
   if (etfn) { etfN = +etfn; drawEtf(); $('p-etf').querySelector(`[data-etfn="${etfn}"]`).focus({ preventScroll: true }); }
   if (pick) { etfPick = +pick; drawEtf(); $('etf-s').closest('.card').scrollIntoView({ block: 'nearest' }); $('etf-s').focus({ preventScroll: true }); }
   if (top) { mgTab[top] = +j; marginTop(top); $('b-top-' + top).querySelector(`[data-j="${j}"]`).focus({ preventScroll: true }); }
@@ -1090,6 +1097,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { themeData = await getJSON('data/themes.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { etf = await getJSON('data/etf.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { active = await getJSON('data/active.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { sectors = await getJSON('data/sectors.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { straddle = await getJSON('data/straddle.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { holdDates = (await getJSON('data/holders.json')).dates; } catch { /* 第一次更新前還沒有這個檔案 */ }

@@ -37,7 +37,8 @@
 | 加權指數日 K（週 K、月 K 由此合併；分 K 由 5 秒指數計算） | 證交所 `TAIEX/MI_5MINS_HIST` |
 | 三大法人金額、個股法人買賣超 | 證交所 `fund/BFI82U`、`fund/T86` |
 | 融資融券、信用交易統計（上市） | 證交所 `marginTrading/MI_MARGN` |
-| ETF 市值排名（發行股數 × 收盤價） | 證交所 `fund/MI_QFIIS` |
+| 主動式 ETF 市值排名（發行股數 × 收盤價） | 證交所 `fund/MI_QFIIS` |
+| 主動式 ETF 每日買賣 | 投信官網每天公布的持股，前後兩天相減。目前支援統一、中信、復華、群益；群益只提供最新一天，所以從第一次執行那天開始累積 |
 | ETF 外資買賣超與融資的歷史、重電股成交金額的歷史 | FinMind，之後每天用證交所的資料 |
 | 類股成交比重 | 證交所 `afterTrading/BFIAMU`；重電用 `themes.txt` 的名單加總 |
 | 上櫃個股外資買賣超 | 櫃買中心開放資料 `tpex_3insti_daily_trading`，只提供最新一天 |

@@ -9,6 +9,8 @@ import argparse
 import csv
 import functools
 import gzip
+import html
+import http.cookiejar
 import http.client
 import io
 import json
@@ -46,7 +48,9 @@ FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會�
 STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日
 KEEP_WEEKS = 104     # 大戶持股保留幾週
 ETF_DAYS = 61        # ETF 累積趨勢用幾個交易日（圖最多 60 天，第一天的增減要多一天）
-ETF_TOP = 10         # 列出市值前幾大的 ETF
+ETF_TOP = 5          # 列出市值前幾大的主動式 ETF
+ACTIVE_DAYS = 20     # 主動式 ETF 的每日買賣保留幾個交易日
+ACTIVE_BACK = 6      # 第一次補前幾個交易日的持股，相減後少一天
 SECTOR_DAYS = 80     # 類股成交比重用幾個交易日（圖最多 60 天，加上 20 日平均）
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
@@ -77,7 +81,7 @@ def log(*a):
     print(*a, flush=True)
 
 
-def request(url, parse=json.loads):
+def request(url, parse=json.loads, body=None, opener=None):
     """讀取一個網址（預設是 JSON），連線失敗時重試；被明確拒絕（4xx）就不重試。"""
     global _last, _refused
     if _refused and url.startswith(TAIFEX):
@@ -92,7 +96,10 @@ def request(url, parse=json.loads):
                                                        "Accept": "application/json" if parse is json.loads else "*/*",
                                                        # 失敗過一次就改要求壓縮，傳輸量小比較不會中途斷線
                                                        "Accept-Encoding": "gzip" if attempt else "identity"})
-            with urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as r:
+            if body is not None:
+                req.data = json.dumps(body).encode()
+                req.add_header("Content-Type", "application/json")
+            with opener.open(req, timeout=60) if opener else urllib.request.urlopen(req, timeout=120, context=SSL_CTX) as r:
                 body = r.read()
                 if body[:2] == b"\x1f\x8b":
                     body = gzip.decompress(body)
@@ -110,7 +117,7 @@ def request(url, parse=json.loads):
             _last = time.monotonic()
         if attempt < 3:
             time.sleep(15 * (attempt + 1))
-    raise RuntimeError(f"無法取得 {url}：{error}")
+    raise RuntimeError(f"無法取得 {re.sub(r'token=[^&]*', 'token=…', url)}：{error}")
 
 
 def get(path, **params):
@@ -756,8 +763,9 @@ def update_atm(trading):
             was = store.get(before, {}).get(month, {}).get(s, [None, None])
             atm[month] = {"k": num(s), "q": [q + [round(q[3] - w, 2) if q[3] is not None and w is not None else None]
                                              for q, w in zip(months[month][s], was)]}
-            if old.get(month, {}).get("k") == num(s) and "t" in old[month]:
-                atm[month]["t"] = old[month]["t"]
+            for was in (old.get(month, {}), (day.get("week") or {}).get(month, {})):   # 已經有的每分鐘走勢留著
+                if was.get("k") == num(s) and "t" in was:
+                    atm[month].setdefault("t", was["t"])
         if atm and atm != old:
             day["atm"] = atm
             save(path, day)
@@ -874,11 +882,13 @@ def openapi_option_ticks():
 def save_option_ticks(path, source, label):
     """補上某一天價平選擇權的當日走勢。檔案很大，已經有了就不讀取。"""
     day = load(path, {})
-    # 網站開始存報價之前的日子，用價平和歷史裡的合約與履約價，給「與上週比」使用
+    # 沒有期交所報價的日子，用價平和裡的合約與履約價
     key = "atm" if day.get("atm") else "week"
     if day and key == "week":
         for m, k, _ in filter(None, load(DATA / "straddle.json", {}).get(path.stem, {}).values()):
             day.setdefault("week", {}).setdefault(m, {"k": k})
+        for m, v in (day.get("straddle") or {}).items():
+            day.setdefault("week", {}).setdefault(m, {"k": v[0]})
     targets = {m: a["k"] for m, a in (day.get(key) or {}).items()}
     if not targets or all("t" in a for a in day[key].values()):
         return
@@ -1286,8 +1296,15 @@ def read_themes(path=THEMES, required=True):
     return out
 
 
+def is_active(code):
+    return bool(re.fullmatch(r"00\d{3}A", code))
+
+
 def fetch_etf_top(files):
-    """市值前幾大的上市 ETF：(日期, [[代號, 名稱, 市值（億元）], ...])。市值 = 證交所公布的發行股數 x 收盤價"""
+    """市值前幾大的主動式股票 ETF（代號是 00xxxA）：(日期, [[代號, 名稱, 市值（億元）], ...])。
+
+    市值 = 證交所公布的發行股數 x 收盤價。多列幾檔，名次變動時才不會中斷紀錄，網頁只顯示前 ETF_TOP 檔。
+    """
     for f in files[:-4:-1]:          # 發行股數晚一天公布，往前找
         try:
             body = get("fund/MI_QFIIS", date=ymd(f.stem), selectType="0099P")
@@ -1295,10 +1312,11 @@ def fetch_etf_top(files):
         except NoData:
             continue
         close = {s[0]: (s[1], s[7]) for s in load(f, {})["stocks"]}
-        rows = [[c, *close[c]] + [num(r["發行股數"])] for r in as_dicts(body) if (c := text(r["證券代號"])) in close]
+        rows = [[c, *close[c]] + [num(r["發行股數"])] for r in as_dicts(body)
+                if is_active(c := text(r["證券代號"])) and c in close]
         rows = [[c, name, round(px * n / 1e8)] for c, name, px, n in rows if px and n]
         if len(rows) >= ETF_TOP:
-            return f.stem, sorted(rows, key=lambda r: -r[2])[:ETF_TOP]
+            return f.stem, sorted(rows, key=lambda r: -r[2])[:ETF_TOP * 2]
     raise NoData("還沒有公布發行股數")
 
 
@@ -1316,10 +1334,10 @@ def update_etf(files, market):
     """ETF 每天的外資買賣超與融資餘額（張）。歷史用 FinMind 補一次，之後用證交所每天的資料。"""
     path, dates = DATA / "etf.json", sorted(market)[-ETF_DAYS:]
     old = load(path, {})
-    asof, top = attempt("ETF 市值", fetch_etf_top, files) or (old.get("asof"), old.get("top") or [])
+    asof, top = attempt("ETF 市值", fetch_etf_top, files) or (old.get("asof"), [t for t in old.get("top") or [] if is_active(t[0])])
     own = read_themes(MARGIN_LIST, required=False)
     used = {c for g in own for c in g["codes"]}
-    items = own + [{"name": name, "codes": [c]} for c, name, _ in top if c not in used]
+    items = own + [{"name": name, "codes": [c]} for c, name, _ in top[:ETF_TOP] if c not in used]
     codes = list(dict.fromkeys(c for g in items for c in g["codes"]))
     full, hist = set(old.get("full") or []), {}
     for c in codes:
@@ -1341,6 +1359,176 @@ def update_etf(files, market):
                 hist[c][1][f.stem] = margin[c][0]
     save(path, {"dates": dates, "asof": asof, "top": top, "items": items, "full": sorted(full & set(codes)),
                 "stocks": {c: [[h.get(d) for d in dates] for h in hist[c]] for c in codes}})
+
+
+# ---------- 主動式 ETF 的每日買賣 ----------
+# 投信每天公布完整持股（申購買回清單），今天減昨天就是當天的買賣。只在收盤後各查一次，被拒絕就停，不繞過。
+
+def opener():
+    """有些投信要先開過網頁才查得到資料，所以要保留 cookie"""
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=SSL_CTX),
+                                       urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+def number(v):
+    return float(str(v).replace(",", "").rstrip("%"))
+
+
+def snapshot(d, units, nav, rows):
+    """整理一天的持股：{"date", "units" 發行單位, "nav" 淨資產, "hold": {代號: [名稱, 股數, 權重%]}}"""
+    hold = {}
+    for code, name, shares, weight in rows:
+        code = re.sub(r"[<>&\"']", "", text(str(code)))
+        if not code or code in hold:
+            raise RuntimeError(f"持股代號空白或重複：{code}")
+        hold[code] = [text(str(name)), round(number(shares)), number(weight)]
+    total = sum(x[2] for x in hold.values())
+    if not 40 <= total <= 105 or min(x[1] for x in hold.values()) < 0:
+        raise RuntimeError(f"持股資料異常，權重合計 {total:.1f}%")
+    return {"date": d, "units": number(units), "nav": number(nav), "hold": hold}
+
+
+@functools.lru_cache(maxsize=None)
+def president_site():
+    """統一投信：(保留 cookie 的連線, {ETF 代號: 基金代碼})"""
+    web = opener()
+    page = request("https://www.ezmoney.com.tw/ETF/Transaction/PCF", str, opener=web)
+    found = re.search(r"id=['\"]DataFundList['\"][^>]*data-content=['\"](.*?)['\"]", page, re.S)
+    if not found:
+        raise RuntimeError("統一投信的網頁格式改變了")
+    return web, {text(x["sStockNo"]): x["sFundCode"] for x in json.loads(html.unescape(found[1])) if x.get("sStockNo")}
+
+
+def fetch_president(code, d, trading):
+    web, funds = president_site()
+    after = next((x for x in trading if x > d), None)   # 查詢用的是公告日，也就是持股日的下一個交易日
+    day = date.fromisoformat(after) if after else datetime.now(TPE).date() + timedelta(days=3)
+    body = request("https://www.ezmoney.com.tw/ETF/Transaction/GetPCF", opener=web, body={
+        "fundCode": funds[code], "date": f"{day.year - 1911}/{day:%m/%d}", "specificDate": bool(after)})
+    info = {x["PCFCode"]: x for x in body.get("pcf") or []}
+    rows = next((x["Details"] for x in body.get("asset") or [] if x["AssetCode"] == "ST"), None)
+    if not rows or "NAV" not in info or net_date(info["NAV"]["TranDate"]) != d:
+        raise NoData("尚未公布")
+    return snapshot(d, info["OUT_UNIT"]["Amount"], info["NAV"]["Amount"],
+                    [(x["DetailCode"], x["DetailName"], x["Share"], x["NavRate"]) for x in rows])
+
+
+def net_date(v):
+    """2026-08-04T00:00:00 或 /Date(1785772800000)/"""
+    ms = re.search(r"Date\((\d+)", str(v))
+    return datetime.fromtimestamp(int(ms[1]) / 1000, TPE).date().isoformat() if ms else str(v)[:10]
+
+
+@functools.lru_cache(maxsize=None)
+def ctbc_site():
+    """中信投信：(網站發給每個訪客的代碼, {ETF 代號: 基金代碼})"""
+    site = "https://www.ctbcinvestments.com.tw/API/"
+    token = request(site + "home/AuthToken?token=www.ctbcinvestments.com", twice, body={})["Data"]["token"]
+    ask = lambda path, body: request(f"{site}etf/{path}?" + urllib.parse.urlencode({"token": token}), twice, body=body)
+    return ask, {x["ETF_ID"]: x["FID"] for x in ask("ETFList", {})["Data"]["Data"] if x.get("ETF_ID")}
+
+
+def twice(s):
+    """中信的回應有時是包在字串裡的 JSON"""
+    v = json.loads(s)
+    return json.loads(v) if isinstance(v, str) else v
+
+
+def fetch_ctbc(code, d, trading):
+    ask, funds = ctbc_site()
+    body = ask("ETFHoldingWeight", {"FID": funds[code], "StartDate": d.replace("-", "/")})
+    data = body.get("Data") or {}
+    info = (data.get("FundAssets") or [{}])[0]
+    rows = next((x["Data"] for x in data.get("FundAssetsDetail") or [] if x["Code"] == "STOCK"), None)
+    if body.get("ResultCode") != 0 or not rows or info.get("資料日期", "").replace("/", "-") != d:
+        raise NoData("尚未公布")
+    return snapshot(d, info["基金在外流通單位數"], info["基金淨資產"],
+                    [(x["code_"], x["name_"], x["qty_"], x["weights_"]) for x in rows])
+
+
+@functools.lru_cache(maxsize=None)
+def fuhhwa_funds():
+    return {text(x["etf002"]): x["fundID"] for x in request("https://www.fhtrust.com.tw/api/fundList?ec001=3")["result"] if x.get("etf002")}
+
+
+def fetch_fuhhwa(code, d, trading):
+    body = request("https://www.fhtrust.com.tw/api/assets?" + urllib.parse.urlencode({"fundID": fuhhwa_funds()[code], "qDate": d.replace("-", "/")}))
+    info = (body.get("result") or [{}])[0]
+    rows = [x for x in info.get("detail") or [] if x["ftype"] == "股票" and x.get("stockid")]
+    if not rows or (info.get("dDate") or "").replace("/", "-") != d:
+        raise NoData("尚未公布")
+    return snapshot(d, info["pcf_FundQissue"], info["pcf_FundNav"],
+                    [(x["stockid"], x["stockname"], x["qshare"], x["prate_addaccint"]) for x in rows])
+
+
+@functools.lru_cache(maxsize=None)
+def capital_latest(code):
+    site = "https://www.capitalfund.com.tw/CFWeb/api/etf/"
+    funds = capital_funds(site)
+    return request(site + "buyback", body={"fundId": funds[code]}).get("data") or {}
+
+
+@functools.lru_cache(maxsize=None)
+def capital_funds(site):
+    return {text(x["stockNo"]): x["fundNo"] for x in request(site + "items", body={})["data"] if x.get("stockNo")}
+
+
+def fetch_capital(code, d, trading):
+    """群益投信只提供最新一天，不能補之前的"""
+    data = capital_latest(code)
+    info, rows = data.get("pcf") or {}, data.get("stocks")
+    if not rows or info.get("date2") != d:
+        raise NoData("尚未公布，或已經不提供")
+    return snapshot(d, info["totUnit"], info["nav"], [(x["stocNo"], x["stocName"], x["share"], x["weight"]) for x in rows])
+
+
+ISSUERS = {"統一": fetch_president, "中信": fetch_ctbc, "復華": fetch_fuhhwa, "群益": fetch_capital}
+
+
+def compare(was, now, day):
+    """兩天的持股相減：[[代號, 名稱, 增減股數, 目前股數, 目前權重%, 估計金額（元）], ...]，金額大的在前面。
+
+    金額 = 增減股數 x 收盤價。證交所沒有收盤價的（上櫃、海外）用權重回推價格，是估計值。
+    """
+    close = {s[0]: (s[1], s[7]) for s in day.get("stocks", [])}
+    rows = []
+    for code in {**was["hold"], **now["hold"]}:
+        a, b = was["hold"].get(code, [None, 0, 0]), now["hold"].get(code, [None, 0, 0])
+        if a[1] == b[1]:
+            continue
+        price = close.get(code, (None, None))[1]
+        if not price:
+            ref, snap = (b, now) if b[1] else (a, was)
+            price = snap["nav"] * ref[2] / 100 / ref[1] if ref[1] else 0
+        rows.append([code, close.get(code, (None,))[0] or b[0] or a[0], b[1] - a[1], b[1], b[2], round((b[1] - a[1]) * price)])
+    return {"date": now["date"], "from": was["date"], "units": now["units"], "unitsWas": was["units"], "n": len(now["hold"]),
+            "rows": sorted(rows, key=lambda r: -abs(r[5]))}
+
+
+def update_active(files, market):
+    """前幾大主動式 ETF 每天買賣的股票。第一次補前幾天，之後每天一次。"""
+    path, trading = DATA / "active.json", sorted(market)
+    top, old = load(DATA / "etf.json", {}).get("top") or [], load(path, {}).get("etfs") or {}
+    stems, out = {f.stem: f for f in files}, {}
+    for rank, (code, name, _) in enumerate(top):
+        # 掉出前幾名的繼續記錄，名次回來時才不會中斷。群益不能補之前的，所以接近的也先記錄
+        if rank >= ETF_TOP and code not in old and not name.startswith("主動群益"):
+            continue
+        e = {"days": [], **(old.get(code) or {}), "name": name}
+        fetch = next((fn for key, fn in ISSUERS.items() if name.startswith("主動" + key)), None)
+        e["issuer"] = next((key for key in ISSUERS if name.startswith("主動" + key)), None)
+        last = e.get("last")
+        for d in [x for x in trading[-ACTIVE_BACK:] if fetch and (not last or x > last["date"])]:
+            bad = len(failures)
+            now = attempt(f"{name} {d} 持股", fetch, code, d, trading)
+            if len(failures) > bad:
+                break
+            if now:
+                if last:
+                    e["days"] = [*e["days"], compare(last, now, load(stems[d], {}) if d in stems else {})][-ACTIVE_DAYS:]
+                last = now
+        out[code] = {**e, "last": last}
+    save(path, {"show": [t[0] for t in top[:ETF_TOP]], "etfs": out})
 
 
 def fetch_sector_values(d):
@@ -1510,6 +1698,8 @@ def main():
     trend = summarize(files, sorted(market))
     log("ETF 累積趨勢")
     attempt("ETF 累積趨勢", update_etf, files, market)
+    log("主動式 ETF 每日買賣")
+    attempt("主動式 ETF 每日買賣", update_active, files, market)
     log("類股成交比重")
     attempt("類股成交比重", update_sectors, files, market)
     log("大戶持股")
