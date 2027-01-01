@@ -46,6 +46,7 @@ KLINE_MONTHS = 24    # 日 K 回補幾個月
 FUTURES_DAYS = 400   # 期貨與選擇權的每日紀錄保留幾天（日曆天），約 13 個月份合約
 FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會重新整理
 STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日
+VIX_DAYS = 80        # 波動率指數補幾個交易日：圖表 60 天，加上算 20 日平均要多的 20 天
 KEEP_WEEKS = 104     # 大戶持股保留幾週
 ETF_DAYS = 61        # ETF 累積趨勢用幾個交易日（圖最多 60 天，第一天的增減要多一天）
 ETF_TOP = 5          # 列出市值前幾大的主動式 ETF
@@ -844,6 +845,68 @@ def update_straddle(market):
     if rows != old:
         save(path, {d: rows[d] for d in sorted(rows)[-KEEP_DAYS:]})
         log(f"  價平和歷史共 {len(rows)} 天")
+
+
+def variance(quotes, days):
+    """一個到期月份的變異數，公式同期交所公開的編製方法（參考 CBOE）。quotes 是 {履約價: [買權, 賣權]}"""
+    q = {float(s): v for s, v in quotes.items()}
+    both = {k: v for k, v in q.items() if v[0] and v[1]}
+    if len(both) < 20:
+        raise RuntimeError(f"只有 {len(both)} 個履約價")
+    atm = min(both, key=lambda k: (abs(both[k][0] - both[k][1]), k))
+    forward = atm + both[atm][0] - both[atm][1]
+    center = max(k for k in both if k <= forward)
+    # 價平以下用賣權，以上用買權，價平取兩者平均
+    use = {k: sum(v) / 2 if k == center else v[0 if k > center else 1] for k, v in q.items() if k != center or k in both}
+    use = {k: v for k, v in use.items() if v}
+    ks = sorted(use)
+    gap = lambda i: (ks[min(i + 1, len(ks) - 1)] - ks[max(i - 1, 0)]) / (2 if 0 < i < len(ks) - 1 else 1)
+    t = days / 365
+    return 2 / t * sum(gap(i) / k ** 2 * use[k] for i, k in enumerate(ks)) - (forward / center - 1) ** 2 / t
+
+
+def volatility(d, settle, trading):
+    """臺指選擇權波動率指數的估計值：官方用買賣報價的中間價，這裡用每日結算價，換算成未來 30 天、年化的百分比"""
+    day = date.fromisoformat(d)
+
+    def left(end):   # 到期前還剩幾個交易日。還沒到的日子只能先算週一到週五
+        known = sum(d < x <= end for x in trading)
+        x, n = date.fromisoformat(max(d, trading[-1])), 0
+        while (x := x + timedelta(days=1)).isoformat() <= end:
+            n += x.weekday() < 5
+        return known + n
+
+    # 只用月選。近月剩 2 個交易日時換到下一組
+    months = [m for m in sorted(settle) if len(m) == 6 and left(last_day(m, trading)) > 2][:2]
+    if len(months) < 2:
+        raise RuntimeError("缺少近月或次近月的結算價")
+    (n1, v1), (n2, v2) = [((date.fromisoformat(last_day(m, trading)) - day).days, m) for m in months]
+    if n1 >= 30 or n2 <= 30:   # 兩個月份沒有夾住 30 天，改用最接近 30 天的那個月份
+        n, m = (n1, v1) if n1 >= 30 else (n2, v2)
+        v = variance(settle[m], n)
+    else:
+        v = (n1 * variance(settle[v1], n1) * (n2 - 30) + n2 * variance(settle[v2], n2) * (30 - n1)) / (n2 - n1) / 30
+    return round(v ** .5 * 100, 2)
+
+
+def update_vix(market):
+    """每日波動率指數（估計值），由 FinMind 的每日行情計算，只存算好的數字。已經有的不重抓。"""
+    path, trading = DATA / "vix.json", sorted(market)
+    old = load(path, {})
+    rows, days, missed = dict(old), trading[-VIX_DAYS:], 0
+    for d in reversed(days):
+        if d in rows:
+            continue
+        if d == days[-1] and not attempt(f"{d} 波動率指數", fetch_finmind_quotes, d):   # 可能還沒公布完
+            continue
+        value = attempt(f"{d} 波動率指數", lambda: volatility(d, fetch_old_settle(d), trading))
+        if value:
+            rows[d], missed = value, 0
+        elif (missed := missed + 1) >= 2:   # 連續失敗就停，下次再補
+            break
+    if rows != old:
+        save(path, {d: rows[d] for d in sorted(rows)[-KEEP_DAYS:]})
+        log(f"  波動率指數共 {len(rows)} 天")
 
 
 def build_option_ticks(rows, targets):
@@ -1681,6 +1744,8 @@ def main():
         update_atm(sorted(market))
     log("價平和歷史")
     update_straddle(market)
+    log("波動率指數")
+    update_vix(market)
 
     log("櫃買指數")
     otc = update_otc_index(old.get("otc", []), today)
