@@ -33,7 +33,7 @@ DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
 HOLDERS = DATA / "holders"   # 每週一個檔案
 THEMES = Path(__file__).resolve().parent / "themes.txt"   # 題材名單，可以自己修改
-MARGIN_LIST = Path(__file__).resolve().parent / "margin.txt"   # 固定顯示資券增減的名單，可以自己修改
+MARGIN_LIST = Path(__file__).resolve().parent / "margin.txt"   # 固定顯示累積趨勢的 ETF 名單，可以自己修改
 TPE = timezone(timedelta(hours=8))
 PAUSE = 4            # 每次請求間隔秒數，太快會被暫時封鎖
 KEEP_DAYS = 250      # 保留幾個交易日的完整檔案
@@ -45,6 +45,9 @@ FUTURES_DAYS = 400   # 期貨與選擇權的每日紀錄保留幾天（日曆天
 FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會重新整理
 STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日
 KEEP_WEEKS = 104     # 大戶持股保留幾週
+ETF_DAYS = 61        # ETF 累積趨勢用幾個交易日（圖最多 60 天，第一天的增減要多一天）
+ETF_TOP = 10         # 列出市值前幾大的 ETF
+SECTOR_DAYS = 80     # 類股成交比重用幾個交易日（圖最多 60 天，加上 20 日平均）
 KLINE_MINUTE_DAYS = 60  # 分 K 保留幾個交易日
 
 INDICES = [("臺灣50指數", "臺灣50"), ("臺灣中型100指數", "中型100"), ("半導體類指數", "半導體"),
@@ -60,6 +63,7 @@ SSL_CTX = ssl.create_default_context()
 SSL_CTX.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
 
 _last = 0.0
+_refused = False   # 期交所這次執行有沒有拒絕連線。被拒絕就不再繼續要求
 
 
 NIGHT, DAY = 840, 300   # 台指期夜盤 15:00-05:00、日盤 08:45-13:45 各有幾分鐘
@@ -75,7 +79,9 @@ def log(*a):
 
 def request(url, parse=json.loads):
     """讀取一個網址（預設是 JSON），連線失敗時重試；被明確拒絕（4xx）就不重試。"""
-    global _last
+    global _last, _refused
+    if _refused and url.startswith(TAIFEX):
+        raise NoData("期交所這次拒絕連線，略過")
     error = None
     for attempt in range(4):
         wait = PAUSE - (time.monotonic() - _last)
@@ -94,6 +100,7 @@ def request(url, parse=json.loads):
         except urllib.error.HTTPError as e:
             error = e
             if 400 <= e.code < 500 and e.code != 429:
+                _refused = _refused or (e.code == 403 and url.startswith(TAIFEX))
                 break
             log(f"  第 {attempt + 1} 次失敗：{e}")
         except (OSError, EOFError, ValueError, http.client.HTTPException) as e:  # HTTPException 包含下載到一半斷線
@@ -498,7 +505,7 @@ def save_ticks(found):
     log(f"  已更新 {d}，{main} 共 {sum(months[main]['vol'])} 口")
 
 
-def update_ticks(files):
+def update_ticks(latest):
     # 手動下載的檔案：放在 repository 最上層或 import 資料夾，檔名是 Daily_2026_12_24.zip
     root = Path(__file__).resolve().parent
     for z in sorted([*root.glob("*Daily_*.zip"), *root.glob("import/*Daily_*.zip")]):
@@ -510,8 +517,9 @@ def update_ticks(files):
             found = attempt(f"匯入 {z.name}", lambda p: build_ticks(zip_ticks(p)), z)
             if found:
                 save_ticks(found)
-    # 最新交易日還沒有走勢時才下載，因為檔案很大
-    if files and not load(files[-1], {}).get("txk"):
+    # 期交所目前那一天還沒有走勢時才下載，因為檔案很大
+    day = load(DAYS / f"{latest}.json", {}) if latest else {}
+    if day and not day.get("txk"):
         found = attempt("台指期全日盤", lambda: build_ticks(openapi_ticks()))
         if found:
             save_ticks(found)
@@ -816,9 +824,9 @@ def save_option_ticks(path, source, label):
     log(f"  已更新 {found[0]} 價平選擇權走勢")
 
 
-def update_option_ticks(files):
-    if files:
-        save_option_ticks(files[-1], openapi_option_ticks, "價平選擇權走勢")
+def update_option_ticks(latest):
+    if latest:
+        save_option_ticks(DAYS / f"{latest}.json", openapi_option_ticks, "價平選擇權走勢")
 
 
 def fetch_old_chain(d):
@@ -1076,9 +1084,18 @@ def update_day(d, intraday):
 
 
 def update_derivatives(trading):
-    """期貨與選擇權。開放資料只有最新交易日，所以從第一次執行那天開始逐日累積。"""
+    """期貨與選擇權。開放資料只有最新交易日，所以從第一次執行那天開始逐日累積。
+
+    傳回 (期交所目前的最新交易日, 是不是新資料)。沒有新資料時，後面的大檔案就不用下載。
+    """
     parts = {}
-    for key, fn in (("tx", fetch_tx), ("inst", fetch_fut_inst), ("opt", fetch_opt_inst), ("pc", fetch_pc),
+    tx = attempt("期交所 tx", fetch_tx) or {}
+    latest = max(tx, default=None)
+    day = load(DAYS / f"{latest}.json", {}) if latest else {}
+    if day.get("chain") and day.get("atm") and all((day.get("fut") or {}).get(k) for k in ("tx", "inst", "opt", "pc", "large")):
+        log(f"  期交所最新還是 {latest}，已經有了")
+        return latest, False
+    for key, fn in (("tx", lambda: tx), ("inst", fetch_fut_inst), ("opt", fetch_opt_inst), ("pc", fetch_pc),
                     ("large", fetch_large)):
         for d, value in (attempt(f"期交所 {key}", fn) or {}).items():
             parts.setdefault(d, {})[key] = value
@@ -1098,6 +1115,7 @@ def update_derivatives(trading):
             save(path, day)
             log(f"  已更新 {d}")
     fill_chain_changes(trading)
+    return latest, True
 
 
 def finmind(dataset, code, start, end):
@@ -1194,14 +1212,115 @@ def read_themes(path=THEMES, required=True):
     return out
 
 
-def build_margin_list(recent):
-    """固定顯示資券增減的名單，補上股票名稱。"""
-    names = {}
-    for day in recent:
-        names.update({c: v[4] for c, v in ((day.get("marginOtc") or {}).get("stocks") or {}).items()})
-        names.update({s[0]: s[1] for s in day["stocks"]})
-    save(DATA / "margin-list.json", [{"name": g["name"], "codes": [[c, names.get(c, "")] for c in g["codes"]]}
-                                     for g in read_themes(MARGIN_LIST, required=False)])
+def fetch_etf_top(files):
+    """市值前幾大的上市 ETF：(日期, [[代號, 名稱, 市值（億元）], ...])。市值 = 證交所公布的發行股數 x 收盤價"""
+    for f in files[:-4:-1]:          # 發行股數晚一天公布，往前找
+        try:
+            body = get("fund/MI_QFIIS", date=ymd(f.stem), selectType="0099P")
+            check_date(body, f.stem)
+        except NoData:
+            continue
+        close = {s[0]: (s[1], s[7]) for s in load(f, {})["stocks"]}
+        rows = [[c, *close[c]] + [num(r["發行股數"])] for r in as_dicts(body) if (c := text(r["證券代號"])) in close]
+        rows = [[c, name, round(px * n / 1e8)] for c, name, px, n in rows if px and n]
+        if len(rows) >= ETF_TOP:
+            return f.stem, sorted(rows, key=lambda r: -r[2])[:ETF_TOP]
+    raise NoData("還沒有公布發行股數")
+
+
+def fetch_etf_history(code, start, end):
+    """一檔 ETF 的歷史：({日期: 外資買賣超（張）}, {日期: 融資餘額（張）})"""
+    flow = {}
+    for r in finmind("TaiwanStockInstitutionalInvestorsBuySell", code, start, end):
+        if r["name"] == "Foreign_Investor":      # 不含外資自營商，跟證交所 T86 的算法一致
+            flow[r["date"]] = round((r["buy"] - r["sell"]) / 1000)
+    return flow, {r["date"]: r["MarginPurchaseTodayBalance"]
+                  for r in finmind("TaiwanStockMarginPurchaseShortSale", code, start, end)}
+
+
+def update_etf(files, market):
+    """ETF 每天的外資買賣超與融資餘額（張）。歷史用 FinMind 補一次，之後用證交所每天的資料。"""
+    path, dates = DATA / "etf.json", sorted(market)[-ETF_DAYS:]
+    old = load(path, {})
+    asof, top = attempt("ETF 市值", fetch_etf_top, files) or (old.get("asof"), old.get("top") or [])
+    own = read_themes(MARGIN_LIST, required=False)
+    used = {c for g in own for c in g["codes"]}
+    items = own + [{"name": name, "codes": [c]} for c, name, _ in top if c not in used]
+    codes = list(dict.fromkeys(c for g in items for c in g["codes"]))
+    full, hist = set(old.get("full") or []), {}
+    for c in codes:
+        was = (old.get("stocks") or {}).get(c)
+        hist[c] = tuple(dict(zip(old["dates"], v)) for v in was) if was else ({}, {})
+        if c not in full:
+            got = attempt(f"ETF {c} 歷史", fetch_etf_history, c, dates[0], dates[-1])
+            if got:
+                hist[c] = got
+                full.add(c)
+    for f in files[-ETF_DAYS:]:
+        day = load(f, {})
+        flow, margin = day.get("flow"), (day.get("margin") or {}).get("stocks")
+        listed = {s[0] for s in day.get("stocks", [])}
+        for c in codes:
+            if flow and c in listed:
+                hist[c][0][f.stem] = round((flow.get(c, [0])[0] or 0) / 1000)   # 不在名單上代表當天沒有買賣
+            if margin and c in margin:
+                hist[c][1][f.stem] = margin[c][0]
+    save(path, {"dates": dates, "asof": asof, "top": top, "items": items, "full": sorted(full & set(codes)),
+                "stocks": {c: [[h.get(d) for d in dates] for h in hist[c]] for c in codes}})
+
+
+def fetch_sector_values(d):
+    """各類股的成交金額（元）：[電子, 金融, 航運, 其餘類股]"""
+    body = get("afterTrading/BFIAMU", date=ymd(d))
+    check_date(body, d)
+    v = {text(r["分類指數名稱"]).removesuffix("類指數"): num(r["成交金額"]) or 0 for r in as_dicts(body)}
+    # 電子底下的 8 個子類股、化學生技醫療（化學加生技醫療）都是重複計算，不能再加一次
+    parts = {"半導體", "電腦及週邊設備", "光電", "通信網路", "電子零組件", "電子通路", "資訊服務", "其他電子"}
+    main = {"電子", "金融保險", "航運業"}
+    if missing := (parts | main) - set(v):
+        raise RuntimeError(f"{d} 缺少類股：{'、'.join(sorted(missing))}")
+    if abs(sum(v[k] for k in parts) - v["電子"]) > v["電子"] * .001:
+        raise RuntimeError(f"{d} 電子類股加總不符")
+    return [v["電子"], v["金融保險"], v["航運業"], sum(x for k, x in v.items() if k not in parts | main | {"化學生技醫療"})]
+
+
+def update_sectors(files, market):
+    """類股成交金額（百萬元）：[日期, 大盤, 電子, 金融, 航運, 其餘類股（含重電）, 重電]。
+
+    重電不是官方分類，用 themes.txt 裡「重電」那一行的股票加總，網頁再從其餘類股扣掉，剩下的是傳產。
+    """
+    path, dates = DATA / "sectors.json", sorted(market)[-SECTOR_DAYS:]
+    old = load(path, {})
+    rows = {r[0]: r for r in old.get("rows", []) if r[0] >= dates[0]}
+    for d in [d for d in reversed(dates) if d not in rows]:
+        try:
+            rows[d] = [d, round(market[d][3] / 1e6), *(round(x / 1e6) for x in fetch_sector_values(d)), None]
+        except NoData:
+            continue
+        except Exception as e:              # 連線有問題就先停，下次再補
+            failures.append(f"類股成交比重 {d}：{type(e).__name__} {str(e)[:150]}")
+            break
+    heavy = next((t["codes"] for t in read_themes() if t["name"] == "重電"), [])
+    if heavy != old.get("heavy"):
+        for r in rows.values():
+            r[6] = None
+    for f in files:
+        if f.stem in rows and rows[f.stem][6] is None and heavy:
+            rows[f.stem][6] = round(sum(s[3] or 0 for s in load(f, {})["stocks"] if s[0] in heavy) / 1e6)
+    lack = sorted(d for d in rows if rows[d][6] is None)
+    if lack and heavy:
+        total = {}
+        for c in heavy:
+            got = attempt(f"重電 {c} 歷史", finmind, "TaiwanStockPrice", c, lack[0], lack[-1])
+            if got is None:                 # 少一檔，加總就不對，下次再補
+                total = {}
+                break
+            for r in got:
+                total[r["date"]] = total.get(r["date"], 0) + r["Trading_money"]
+        for d in lack:
+            if d in total:
+                rows[d][6] = round(total[d] / 1e6)
+    save(path, {"heavy": heavy, "rows": [rows[d] for d in sorted(rows)]})
 
 
 def build_themes(recent):
@@ -1256,7 +1375,6 @@ def summarize(files, trading):
             closes.setdefault(s[0], [None] * len(recent))[i] = s[7]
     save(DATA / "history.json", {"dates": [x["date"] for x in recent], "close": closes})
     attempt("題材資金流向", build_themes, recent)
-    attempt("資券名單", build_margin_list, recent)
 
     trend = []
     for x in recent:
@@ -1294,8 +1412,9 @@ def main():
             t = day["taiex"]
             market.setdefault(d, [d, t["close"], t["chg"], t["value"]])
     log("期貨與選擇權")
-    update_derivatives(sorted(market))
-    update_atm(sorted(market))
+    latest, fresh = update_derivatives(sorted(market))
+    if fresh:
+        update_atm(sorted(market))
     log("價平和歷史")
     update_straddle(market)
 
@@ -1313,11 +1432,15 @@ def main():
     if not files:
         sys.exit("沒有抓到任何交易日的資料")
     trend = summarize(files, sorted(market))
+    log("ETF 累積趨勢")
+    attempt("ETF 累積趨勢", update_etf, files, market)
+    log("類股成交比重")
+    attempt("類股成交比重", update_sectors, files, market)
     log("大戶持股")
     update_holders(today)
     log("台指期全日盤")
-    update_ticks(files)
-    update_option_ticks(files)
+    update_ticks(latest)
+    update_option_ticks(latest)
     update_tx_kline(files, today)
     log("期貨歷史")
     update_futures_history(files, today)

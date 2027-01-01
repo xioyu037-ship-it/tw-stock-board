@@ -20,10 +20,11 @@
 | 檔案 | 用途 |
 |---|---|
 | `themes.txt` | 題材名單，可以自己增減題材和股票 |
-| `margin.txt` | 固定顯示資券增減的名單（預設是 4 檔 ETF），可以自己增減 |
+| `margin.txt` | 「ETF 累積趨勢」固定顯示的名單，可以自己增減。同一行的代號會合併計算 |
 | `update.py` | 抓資料的程式，只用 Python 內建套件 |
 | `.github/workflows/update.yml` | 定時執行與發布網站 |
 | `site/index.html`、`site/app.js` | 網頁 |
+| `site/draw.js` | 大盤圖表的畫線工具。畫好的線存在各自的瀏覽器，不會上傳 |
 | `site/data/` | 程式產生的資料，不用手動修改 |
 
 ## 資料來源
@@ -36,6 +37,9 @@
 | 加權指數日 K（週 K、月 K 由此合併；分 K 由 5 秒指數計算） | 證交所 `TAIEX/MI_5MINS_HIST` |
 | 三大法人金額、個股法人買賣超 | 證交所 `fund/BFI82U`、`fund/T86` |
 | 融資融券、信用交易統計（上市） | 證交所 `marginTrading/MI_MARGN` |
+| ETF 市值排名（發行股數 × 收盤價） | 證交所 `fund/MI_QFIIS` |
+| ETF 外資買賣超與融資的歷史、重電股成交金額的歷史 | FinMind，之後每天用證交所的資料 |
+| 類股成交比重 | 證交所 `afterTrading/BFIAMU`；重電用 `themes.txt` 的名單加總 |
 | 上櫃個股外資買賣超 | 櫃買中心開放資料 `tpex_3insti_daily_trading`，只提供最新一天 |
 | 信用交易統計（上櫃） | 櫃買中心開放資料 `tpex_mainboard_margin_balance`，只提供最新一天，沒有融資金額 |
 | 價平選擇權報價與每分鐘走勢 | 期交所開放資料「選擇權每日交易行情」「每日選擇權每筆成交資料」 |

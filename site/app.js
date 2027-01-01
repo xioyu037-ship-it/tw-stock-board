@@ -384,12 +384,35 @@ async function amplitude(key) {
   const end = rows.at(-1), last = rows.slice(-AMP_N), hi = last.reduce((a, r) => r.v > a.v ? r : a), lo = last.reduce((a, r) => r.v < a.v ? r : a);
   if (ok(end.avg)) $('t-a-' + key).innerHTML = table([`${AMP_N} 日平均`, '比前一日', `${AMP_N} 日最大`, `${AMP_N} 日最小`], [[two(f(end.avg, dg), ok(end.avgP) ? f(end.avgP) + '%' : ''), col(diff(end.avg, rows.at(-2)?.avg), 1), two(f(hi.v, dg), md(hi.d)), two(f(lo.v, dg), md(lo.d))]]);
 }
+/* ---------- 類股成交比重 ---------- */
+// rows 是 [日期, 大盤, 電子, 金融, 航運, 其餘類股（含重電）, 重電]，單位百萬元
+const SECS = [['電子', r => r[2]], ['金融', r => r[3]], ['重電', r => r[6]], ['航運', r => r[4]], ['傳產', r => ok(r[6]) ? r[5] - r[6] : null]];
+let sectors = null, secPick = 0, secN = 60;
+function sectorShare() {
+  const card = $('sec').closest('.card'), rows = (sectors?.rows || []).filter(r => r[0] <= cur.date && r[1]);
+  card.hidden = !sectors;
+  if (!sectors) return;
+  const mean = (v, i, n) => { const w = v.slice(Math.max(0, i + 1 - n), i + 1); return w.length === n && w.every(ok) ? w.reduce((a, b) => a + b, 0) / n : null; };
+  const all = SECS.map(([name, pick]) => { const v = rows.map(r => ok(pick(r)) ? pick(r) / r[1] * 100 : null); return { name, v, m5: v.map((_, i) => mean(v, i, 5)), m20: v.map((_, i) => mean(v, i, 20)) }; });
+  const s = all[secPick], end = rows.length - 1, pc = v => ok(v) ? f(v) + '%' : '—', gap = v => ok(v) ? `<span class="${cl(v)}">${sg(v)}</span>` : '—';
+  mark(headOf('sec'), rows[end]?.[0]);
+  $('b-sec').innerHTML = SECS.map((x, i) => `<button data-sec="${i}" aria-pressed="${i === secPick}">${x[0]}</button>`).join('');
+  $('p-sec').innerHTML = [20, 60].map(n => `<button data-secn="${n}" aria-pressed="${n === secN}">${n}日</button>`).join('');
+  $('sec').innerHTML = end >= 0 ? `<span>${s.name}佔大盤 <span class="big">${pc(s.v[end])}</span></span><span>比前一日 ${gap(diff(s.v[end], s.v[end - 1]))}</span><span class="r">5 日平均 ${pc(s.m5[end])}　20 日平均 ${pc(s.m20[end])}</span>` : '';
+  const from = Math.max(0, rows.length - secN), cut = v => v.slice(from);
+  plot('c-sec', rows.slice(from).map(r => r[0]), [
+    { name: '每日比重', color: 'var(--blue)', v: cut(s.v), digits: 2, unit: '%', faint: true },
+    { name: '5 日平均', color: 'var(--amber)', v: cut(s.m5), digits: 2, unit: '%' },
+    { name: '20 日平均', color: 'var(--pink)', v: cut(s.m20), digits: 2, unit: '%' },
+  ], { lf: v => +v.toFixed(2) + '%' });
+  $('t-sec').innerHTML = end >= 0 ? table(['類股', '成交億元', '當日', '5 日平均', '20 日平均', '5 日減 20 日'], all.map((x, i) => [x.name, f(ok(SECS[i][1](rows[end])) ? SECS[i][1](rows[end]) / 100 : null, 0), pc(x.v[end]), pc(x.m5[end]), pc(x.m20[end]), gap(diff(x.m5[end], x.m20[end]))])) : '';
+}
 function market(tr) {
   const t = cur.taiex, b = cur.breadth, id = having(d => d.inst), i = id?.inst, gd = having(d => d.margin), g = gd?.margin;
   $('tw').innerHTML = headline(t.close, t.chg, `<span class="r">${f(t.value / E, 0)} 億</span>`);
   view.tw.off = view.otc.off = view.txf.off = 0;
   mark(headOf('tw'), cur.date);
-  drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart(); amplitude('tw'); amplitude('txf');
+  drawIndex('tw'); drawIndex('otc'); drawIndex('txf'); gapChart(); amplitude('tw'); amplitude('txf'); sectorShare();
   const td = having(txOf), x = txOf(td);
   const last = upTo(site.otc || []).at(-1);
   const otcOk = last && (last[0] === cur.date || olds.length);
@@ -432,8 +455,7 @@ function margins(tr) {
   withDay(d => d.margin, [headOf('t-mg'), headOf('t-mx')], () => drawMargins(tr));
   withDay(d => d.margin?.stats, [headOf('t-ms')], () => creditTable('ms', cur.margin?.stats));
   withDay(d => d.marginOtc, [headOf('t-mo')], () => creditTable('mo', cur.marginOtc?.stats));
-  withDay(d => d.margin?.stocks, [$('ml-h')], drawMarginList);
-  marginTop('tse'); marginTop('otc');
+  drawEtf(); marginTop('tse'); marginTop('otc');
 }
 function drawMargins(tr) {
   const d = tr.map(x => x.date), rows = (name, now, was, digits) => [name, f(now, digits), col(diff(now, was), digits), col(was ? (now / was - 1) * 100 : null, 2, '%')], head = [md(cur.date), '今日', '增減', '增減率'];
@@ -469,14 +491,60 @@ function marginTop(who) {
     $('t-top-' + who).innerHTML = r.length ? table(mgHead, r.map(c => mgRow(c, own[c][4] || by.get(c) || '', own[c], otc ? cur.flowOtc?.[c] : cur.flow && (cur.flow[c]?.[0] ?? 0)))) : '<p class="note">這一天沒有增加的股票。</p>';
   });
 }
-// 固定名單在 margin.txt。上市與上櫃要是同一天的才一起列
-let marginList = [];
-function drawMarginList() {
-  const own = cur.margin?.stocks, card = $('t-ml').closest('.card');
-  card.hidden = !marginList.length;
-  $('ml-h').textContent = marginList.map(g => g.name).join('、') + ' 資券增減';
-  const by = new Map(stocks.map(s => [s.code, s.name]));
-  $('t-ml').innerHTML = own ? marginList.map(g => (marginList.length > 1 ? `<h4>${esc(g.name)}</h4>` : '') + table(mgHead, g.codes.map(([c, name]) => mgRow(c, by.get(c) || name, own[c] || cur.marginOtc?.stocks[c], own[c] ? cur.flow && (cur.flow[c]?.[0] ?? 0) : cur.flowOtc?.[c])))).join('') : NONE;
+
+/* ---------- ETF 累積趨勢 ---------- */
+// 每天的增減畫圓柱（左軸），從期間第一天累加畫折線（右軸）。兩軸的 0 對齊在同一條線上
+function barLine(id, dates, bar, line, tip) {
+  if (bar.filter(ok).length < 2) return empty(id);
+  mount(id, (svg, box, W, H) => {
+    const L = 48, R = 52, T = 10, B = 22, n = dates.length, band = (W - L - R) / n, X = i => L + band * (i + .5), high = H - T - B;
+    const a = scale(bar, true), b = scale(line, true), low = x => -x.lo / (x.hi - x.lo), z = (low(a) + low(b)) / 2;
+    const fit = x => {
+      const step = x.ticks[1] - x.ticks[0], size = Math.max(x.lo < 0 ? -x.lo / z : 0, x.hi > 0 ? x.hi / (1 - z) : 0), lo = -z * size, hi = lo + size, ticks = [];
+      for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-6; k++) ticks.push(+(k * step).toPrecision(12));
+      return { lo, hi, ticks, Y: v => T + (hi - v) / size * high };
+    };
+    const l = fit(a), q = fit(b), every = Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 64)));
+    let s = l.ticks.map(t => `<path d="M${L},${l.Y(t).toFixed(1)}H${W - R}" stroke="var(--line)"/><text x="${L - 6}" y="${(l.Y(t) + 4).toFixed(1)}" text-anchor="end">${short(t)}</text>`).join('');
+    s += q.ticks.map(t => `<text x="${W - R + 6}" y="${(q.Y(t) + 4).toFixed(1)}">${short(t)}</text>`).join('');
+    dates.forEach((d, i) => { if ((n - 1 - i) % every === 0) s += `<text x="${X(i).toFixed(1)}" y="${H - 5}" text-anchor="middle">${md(d)}</text>`; });
+    for (const [up, color] of [[1, '--up'], [-1, '--down']]) s += `<path d="${bar.map((v, i) => ok(v) && v * up > 0 ? `M${X(i).toFixed(1)},${l.Y(0).toFixed(1)}V${l.Y(v).toFixed(1)}` : '').join('')}" stroke="var(${color})" opacity=".55" stroke-width="${Math.min(16, band * .68).toFixed(2)}"/>`;
+    s += `<path d="M${L},${l.Y(0).toFixed(1)}H${W - R}" stroke="var(--mute)"/><path d="M${line.map((v, i) => `${X(i).toFixed(1)},${q.Y(v).toFixed(1)}`).join('L')}" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round"/>`;
+    svg.innerHTML = s + '<path class="guide" stroke="var(--mute)"/>';
+    hover(svg, box, L, band, n, X(0), W, i => `${slash(dates[i])}<br>${tip(i)}`);
+  });
+  $(id).insertAdjacentHTML('beforeend', '<div class="leg"><span><span class="dot" style="background:var(--up)"></span>當日增加</span><span><span class="dot" style="background:var(--down)"></span>當日減少</span><span><span class="dot" style="background:var(--blue)"></span>累積（右）</span></div>');
+}
+let etf = null, etfPick = 0, etfN = 20;
+// 一個項目的每日增減。j 是 0 外資買賣超、1 融資增減；同一項有多檔時張數相加
+function etfSeries(item, j) {
+  const sum = i => { const v = item.codes.map(c => etf.stocks[c]?.[j][i]).filter(ok); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  const raw = etf.dates.map((_, i) => sum(i)), day = j ? raw.map((v, i) => i ? diff(v, raw[i - 1]) : null) : raw;
+  let end = etf.dates.length - 1;
+  while (end >= 0 && (etf.dates[end] > cur.date || !ok(day[end]))) end--;
+  const from = Math.max(1, end - etfN + 1), dates = etf.dates.slice(from, end + 1), bar = day.slice(from, end + 1);
+  let t = 0;
+  return { dates, bar, line: bar.map(v => t += v || 0), have: raw.slice(from, end + 1), last: bar.at(-1), total: t, now: raw[end] };
+}
+function drawEtf() {
+  const card = $('etf-s').closest('.card');
+  card.hidden = !etf?.items.length;
+  if (card.hidden) return;
+  const cap = Object.fromEntries((etf.top || []).map((t, i) => [t[0], [i + 1, t[2]]])), label = x => x.codes.length > 1 ? x.name : `${x.name}（${x.codes[0]}）`;
+  etfPick = Math.min(etfPick, etf.items.length - 1);
+  $('etf-s').innerHTML = etf.items.map((x, i) => `<option value="${i}">${esc(label(x))}</option>`).join(''); $('etf-s').value = etfPick;
+  $('p-etf').innerHTML = [20, 60].map(n => `<button data-etfn="${n}" aria-pressed="${n === etfN}">${n}日</button>`).join('');
+  const item = etf.items[etfPick];
+  [['ef', '外資買賣超'], ['em', '融資增減']].forEach(([id, name], j) => {
+    const s = etfSeries(item, j), h = $('h-' + id);
+    mark(h, s.dates.at(-1));
+    $(id).innerHTML = s.dates.length ? `<span>近 ${s.dates.length} 日累積 <span class="big ${cl(s.total)}">${sg(s.total, 0)}</span> 張</span><span class="r">當日 ${col(s.last)}${j ? `　餘額 ${f(s.now, 0)}` : ''}</span>` : '';
+    barLine('c-' + id, s.dates, s.bar, s.line, i => `${name} ${ok(s.bar[i]) ? sg(s.bar[i], 0) : '—'} 張<br>累積 ${sg(s.line[i], 0)} 張${j && ok(s.have[i]) ? `<br>融資餘額 ${f(s.have[i], 0)} 張` : ''}`);
+  });
+  $('t-etf').innerHTML = table(['ETF', '外資當日', `外資 ${etfN} 日`, '融資當日', `融資 ${etfN} 日`, '融資餘額'], etf.items.map((x, i) => {
+    const a = etfSeries(x, 0), b = etfSeries(x, 1), size = x.codes.map(c => cap[c]).filter(Boolean);
+    return [`<button class="link" data-etf="${i}" aria-pressed="${i === etfPick}">${esc(x.name)}<small>${x.codes.map(esc).join('＋')}${size.length === 1 && x.codes.length === 1 ? `<span class="cap">　市值第 ${size[0][0]}，${f(size[0][1], 0)} 億</span>` : ''}</small></button>`, col(a.last), col(a.dates.length ? a.total : null), col(b.last), col(b.dates.length ? b.total : null), f(b.now, 0)];
+  }));
 }
 
 /* ---------- 題材資金流向 ---------- */
@@ -905,6 +973,7 @@ async function show(d) {
 
 /* ---------- 操作 ---------- */
 $('day').onchange = e => show(e.target.value);
+$('etf-s').onchange = e => { etfPick = +e.target.value; drawEtf(); };
 $('exp').onchange = e => { chainPick = e.target.value; chain(); };
 $('exp2').onchange = atm;
 $('deriv').onclick = e => {
@@ -917,7 +986,9 @@ $('deriv').onclick = e => {
 $('market').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { k, p, z, zoom, g, a, at } = b.dataset;
+  const { k, p, z, zoom, g, a, at, sec, secn } = b.dataset;
+  if (sec) { secPick = +sec; sectorShare(); $('b-sec').querySelector(`[data-sec="${sec}"]`).focus({ preventScroll: true }); return; }
+  if (secn) { secN = +secn; sectorShare(); $('p-sec').querySelector(`[data-secn="${secn}"]`).focus({ preventScroll: true }); return; }
   if (at) { ampDays[a] = +at; amplitude(a).then(() => $('p-a-' + a).querySelector(`[data-at="${at}"]`)?.focus({ preventScroll: true })); return; }
   if (g) { gapTab = g; gapChart(); $('p-gap').querySelector(`[data-g="${g}"]`).focus({ preventScroll: true }); return; }
   if (zoom) { const c = b.closest('.card'), on = c.classList.toggle('full'); b.textContent = on ? '縮小' : '放大'; return; }
@@ -943,8 +1014,10 @@ $('inst').onclick = e => {
   if (b?.dataset.w) { const { w, t } = b.dataset; flowTab[w] = t; flows(w, w === 'foreign' ? 0 : 1); $('b-' + w).querySelector(`[data-t=${t}]`).focus(); }
 };
 $('margin').onclick = e => {
-  const { c, top, j } = e.target.closest('button')?.dataset || {};
+  const { c, top, j, etfn, etf: pick } = e.target.closest('button')?.dataset || {};
   if (c) return openStock(c);
+  if (etfn) { etfN = +etfn; drawEtf(); $('p-etf').querySelector(`[data-etfn="${etfn}"]`).focus({ preventScroll: true }); }
+  if (pick) { etfPick = +pick; drawEtf(); $('etf-s').closest('.card').scrollIntoView({ block: 'nearest' }); $('etf-s').focus({ preventScroll: true }); }
   if (top) { mgTab[top] = +j; marginTop(top); $('b-top-' + top).querySelector(`[data-j="${j}"]`).focus({ preventScroll: true }); }
 };
 $('theme').onclick = e => {
@@ -989,7 +1062,8 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   }
   try { futRows = (await getJSON('data/futures.json')).rows; } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { themeData = await getJSON('data/themes.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
-  try { marginList = await getJSON('data/margin-list.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { etf = await getJSON('data/etf.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { sectors = await getJSON('data/sectors.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { straddle = await getJSON('data/straddle.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { holdDates = (await getJSON('data/holders.json')).dates; } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
