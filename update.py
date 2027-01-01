@@ -25,7 +25,7 @@ from pathlib import Path
 
 BASE = "https://www.twse.com.tw/rwd/zh/"          # 證交所
 TAIFEX = "https://openapi.taifex.com.tw/v1/"     # 期交所開放資料，只提供最新交易日
-FINMIND = "https://api.finmindtrade.com/api/v4/data"  # 期貨歷史資料，免費方案限非商業用途並須標示來源
+FINMIND = "https://api.finmindtrade.com/api/v4/data"  # 期貨與選擇權的每日資料，免費方案限非商業用途並須標示來源
 TPEX = "https://www.tpex.org.tw/openapi/v1/"      # 櫃買中心開放資料
 TDCC = "https://openapi.tdcc.com.tw/v1/opendata/1-5"            # 集保戶股權分散表，只提供最新一週
 TDCC_CSV = "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"     # 同一份資料的 CSV，備用
@@ -568,7 +568,7 @@ def update_tx_kline(files, today):
 
 
 def fetch_pc():
-    """臺指選擇權 P/C 比，約有最近 20 個交易日"""
+    """期交所公布的臺指選擇權 P/C 比，約有最近 20 個交易日"""
     return {iso(r["Date"]): {"vol": num(r["PutCallVolumeRatio%"]), "oi": num(r["PutCallOIRatio%"]),
                              "putOI": num(r["PutOI"]), "callOI": num(r["CallOI"])} for r in taifex("PutCallRatio")}
 
@@ -618,10 +618,80 @@ def chain_rows(chain, previous):
     return out
 
 
-@functools.lru_cache(maxsize=2)
+@functools.lru_cache(maxsize=3)
 def old_option_report(d):
     """某一天的選擇權行情。期交所只給最新一天，所以用 FinMind 補前一天。"""
     return finmind("TaiwanOptionDaily", "TXO", d, d)
+
+
+def fetch_finmind_quotes(d):
+    """某一天的臺指選擇權：(格式同 fetch_option_quotes 一天的報價, [買權, 賣權] 全日成交量)。還沒公布完就丟出 NoData。"""
+    quotes, volume, sessions = {}, [0, 0], set()
+    for r in old_option_report(d):
+        month, side = text(r["contract_date"]), 0 if is_call(r["call_put"]) else 1
+        if r["date"] != d or not re.fullmatch(r"\d{6}([WF]\d)?", month):
+            continue
+        sessions.add(r["trading_session"])
+        volume[side] += num(r["volume"]) or 0
+        if r["trading_session"] == "position":   # 一般交易時段。沒有成交的欄位是 0
+            quotes.setdefault(month, {}).setdefault(strike_key(r["strike_price"]), [None, None])[side] = [
+                num(r[x]) or None for x in ("open", "max", "min", "close", "settlement_price")] + [num(r["volume"]), num(r["open_interest"])]
+    sides = [[q[i] for k in quotes.values() for q in k.values() if q[i]] for i in (0, 1)]
+    if len(sessions) < 2 or not all(any(x[4] for x in side) and any(x[6] for x in side) for side in sides):
+        raise NoData(f"FinMind 還沒有 {d} 完整的選擇權行情")
+    return quotes, volume
+
+
+def update_from_finmind(trading):
+    """P/C 比和價平和：用 FinMind 的每日行情計算，當天傍晚就有。只存算好的數字，不存原始資料。
+
+    未平倉比不含當天到期的合約，和期交所的算法相同。成交量比先用日盤加夜盤計算，期交所公布後換成公布的數字。
+    """
+    for d in trading[-3:]:
+        path = DAYS / f"{d}.json"
+        day = load(path, None)
+        if day is None or ((day.get("fut") or {}).get("pc") and (day.get("atm") or day.get("straddle"))):
+            continue
+        got = attempt(f"{d} FinMind 選擇權", fetch_finmind_quotes, d)
+        if not got:
+            continue
+        quotes, volume = got
+        oi = [sum(q[i][6] or 0 for m, k in quotes.items() if last_day(m, trading) > d for q in k.values() if q[i]) for i in (0, 1)]
+        if all(oi) and all(volume):
+            day["fut"] = {**(day.get("fut") or {}), "pc": {
+                "vol": round(volume[1] / volume[0] * 100, 2), "oi": round(oi[1] / oi[0] * 100, 2),
+                "putOI": oi[1], "callOI": oi[0], "src": "FinMind", "volSrc": "FinMind"}}
+        before = max((x for x in trading if x < d), default=None)
+        old = load(DATA / "settle.json", {}).get(before) or (attempt(f"{before} 選擇權結算價", fetch_old_settle, before) if before else None) or {}
+        add = lambda a: round(sum(a), 2) if all(x is not None for x in a) else None
+        sums = {}
+        for month in sorted(quotes, key=expiry):
+            s = atm_strike(quotes[month], day["taiex"]["close"], last_day(month, trading) == d)
+            if s:
+                q = quotes[month][s]
+                sums[month] = [num(s), add([x[3] for x in q]), add([x[4] for x in q]), add(old.get(month, {}).get(s, [None, None]))]
+        if sums:
+            day["straddle"] = sums   # {到期月份: [履約價, 收盤價平和, 結算價平和, 前一日結算價平和]}
+        save(path, day)
+        log(f"  已用 FinMind 更新 {d} 的 P/C 比與價平和")
+
+
+def merge_pc(old, official):
+    """期交所公布的 P/C 比。已經用 FinMind 算出未平倉比的日子，只換成交量比。"""
+    if (old or {}).get("src") != "FinMind":
+        return official
+    if official["oi"] is not None and abs(official["oi"] - old["oi"]) > .05:
+        log(f"  注意：未平倉比 FinMind 算出 {old['oi']}，期交所公布 {official['oi']}")
+    return {k: v for k, v in old.items() if k != "volSrc"} | {"vol": official["vol"]} if official["vol"] is not None else old
+
+
+def atm_strike(quotes, index, expiring):
+    """價平的履約價：最接近加權指數收盤的。當天到期的，看最接近最後結算價的那一檔。沒有報價傳回 None"""
+    k = {s: q for s, q in quotes.items() if all(x and (x[3] or x[4]) for x in q)}   # 兩邊都要有收盤價或結算價
+    if not k:
+        return None
+    s = min(k, key=lambda x: (abs(float(x) - index), float(x)))
+    return expiring and final_strike({x: [side[3] for side in q] for x, q in k.items() if abs(float(x) / index - 1) < .02}) or s
 
 
 def fetch_old_settle(d):
@@ -680,16 +750,12 @@ def update_atm(trading):
             if got:
                 store[before] = got
         for month in sorted(months, key=expiry):
-            # 兩邊都要有收盤價或結算價
-            k = {s: q for s, q in months[month].items() if all(x and (x[3] or x[4]) for x in q)}
-            if not k:
+            s = atm_strike(months[month], index, last_day(month, trading) == d)
+            if not s:
                 continue
-            s = min(k, key=lambda x: (abs(float(x) - index), float(x)))
-            if last_day(month, trading) == d:   # 當天到期的，看最接近最後結算價的那一檔
-                s = final_strike({x: [side[3] for side in q] for x, q in k.items() if abs(float(x) / index - 1) < .02}) or s
             was = store.get(before, {}).get(month, {}).get(s, [None, None])
             atm[month] = {"k": num(s), "q": [q + [round(q[3] - w, 2) if q[3] is not None and w is not None else None]
-                                             for q, w in zip(k[s], was)]}
+                                             for q, w in zip(months[month][s], was)]}
             if old.get(month, {}).get("k") == num(s) and "t" in old[month]:
                 atm[month]["t"] = old[month]["t"]
         if atm and atm != old:
@@ -744,25 +810,29 @@ def ends(d, trading):
 
 
 def update_straddle(market):
-    """價平和每日歷史。最新一天用期交所，之前的用 FinMind 補，只存算好的價平和。"""
+    """價平和每日歷史，由 FinMind 的每日行情計算，只存算好的價平和。最新一天 FinMind 沒有時，用期交所的。"""
     path = DATA / "straddle.json"
     old, trading = load(path, {}), sorted(market)
     rows, days = dict(old), trading[-STRADDLE_DAYS:]
-    for d, months in (attempt("期交所 選擇權報價", fetch_option_quotes) or {}).items():
-        if d in market:
-            pick = lambda *at: {m: {s: [x and next((x[i] for i in at if x[i]), None) for x in q] for s, q in k.items()}
-                                for m, k in months.items()}
-            rows[d] = straddles(d, market[d][1], pick(4, 3), pick(3), trading)
+    # 已經有的不重抓，但舊版沒有存到期日的收斂值，要補一次
+    lack = lambda d: d not in rows or not ends(d, trading) <= set(rows[d])
     for d in reversed(days):
-        # 已經有的不重抓，但舊版沒有存到期日的收斂值，要補一次
-        if d in rows and ends(d, trading) <= set(rows[d]):
+        if not lack(d):
             continue
-        if d == days[-1]:   # 最新一天只等期交所
+        newest = d == days[-1]
+        if newest and not attempt(f"{d} 價平和", fetch_finmind_quotes, d):   # 可能還沒公布完
             continue
         got = attempt(f"{d} 價平和歷史", fetch_old_settle, d)
-        if not got:
+        if got:
+            rows[d] = {**{k: None for k in ends(d, trading)}, **straddles(d, market[d][1], got, fetch_old_close(d), trading)}
+        elif not newest:
             break
-        rows[d] = {**{k: None for k in ends(d, trading)}, **straddles(d, market[d][1], got, fetch_old_close(d), trading)}
+    if days and lack(days[-1]) and not _refused:
+        for d, months in (attempt("期交所 選擇權報價", fetch_option_quotes) or {}).items():
+            if d in market and lack(d):
+                pick = lambda *at: {m: {s: [x and next((x[i] for i in at if x[i]), None) for x in q] for s, q in k.items()}
+                                    for m, k in months.items()}
+                rows[d] = straddles(d, market[d][1], pick(4, 3), pick(3), trading)
     if rows != old:
         save(path, {d: rows[d] for d in sorted(rows)[-KEEP_DAYS:]})
         log(f"  價平和歷史共 {len(rows)} 天")
@@ -1092,7 +1162,8 @@ def update_derivatives(trading):
     tx = attempt("期交所 tx", fetch_tx) or {}
     latest = max(tx, default=None)
     day = load(DAYS / f"{latest}.json", {}) if latest else {}
-    if day.get("chain") and day.get("atm") and all((day.get("fut") or {}).get(k) for k in ("tx", "inst", "opt", "pc", "large")):
+    if day.get("chain") and day.get("atm") and all((day.get("fut") or {}).get(k) for k in ("tx", "inst", "opt", "pc", "large")) \
+            and not day["fut"]["pc"].get("volSrc"):
         log(f"  期交所最新還是 {latest}，已經有了")
         return latest, False
     for key, fn in (("tx", lambda: tx), ("inst", fetch_fut_inst), ("opt", fetch_opt_inst), ("pc", fetch_pc),
@@ -1106,7 +1177,10 @@ def update_derivatives(trading):
         if day is None:
             continue
         before = json.dumps([day.get("fut"), day.get("chain")])
-        day["fut"] = {**(day.get("fut") or {}), **parts.get(d, {})}
+        new = parts.get(d, {})
+        if new.get("pc"):
+            new["pc"] = merge_pc((day.get("fut") or {}).get("pc"), new["pc"])
+        day["fut"] = {**(day.get("fut") or {}), **new}
         if any(any(v) for k in chains.get(d, {}).values() for v in k.values()):
             earlier = [x for x in trading if x < d]
             previous = load(DAYS / f"{earlier[-1]}.json", {}).get("chain") if earlier else None
@@ -1411,6 +1485,8 @@ def main():
         if day:
             t = day["taiex"]
             market.setdefault(d, [d, t["close"], t["chg"], t["value"]])
+    log("P/C 比與價平和")
+    update_from_finmind(sorted(market))
     log("期貨與選擇權")
     latest, fresh = update_derivatives(sorted(market))
     if fresh:

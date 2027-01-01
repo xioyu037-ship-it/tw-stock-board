@@ -46,6 +46,21 @@ function mark(h, date, weekly = false) {
   if (!date) return;
   h.insertAdjacentHTML('beforeend', `<span class="${date === today.date || weekly ? 'day' : 'old'}">${md(date)} 資料</span>`);
 }
+// 卡片最下面的資料來源
+const FM = '<a href="https://finmindtrade.com/" target="_blank" rel="noopener">FinMind</a>', TX = '期交所';
+function source(id, html) {
+  const card = $(id).closest('.card');
+  card.querySelector('.src')?.remove();
+  if (html) card.insertAdjacentHTML('beforeend', `<p class="note src">資料來源：${html}</p>`);
+}
+function sources() {
+  const old = `${TX}，較早的日子與公布前由 ${FM} 補上`;
+  Object.entries({
+    'c-txf': `${TX}；日K、週K、月K 為 ${FM}`, 'c-gap': `${TX}、證交所；每日收盤價歷史為 ${FM}`, 'c-a-txf': `${FM}；最近的日子由${TX}逐筆成交計算`,
+    'c-otc': `櫃買中心；成交金額與較早的歷史為 ${FM}`, 'c-sec': `證交所；重電較早的歷史為 ${FM}`, 'c-ef': `證交所；較早的歷史為 ${FM}`,
+    'c-tx': old, 'c-fut': `${old}；小台、微台為 ${FM}`, 't-months': old, 'oi': `${TX}；缺前一天資料時，增減用 ${FM} 計算`, 'c-ol': old, 'c-oa': old, 't-opt': old,
+  }).forEach(([id, html]) => source(id, html));
+}
 const headOf = id => $(id).closest('.card').querySelector('h3');
 const lastRow = has => { const past = futRows.filter(r => r.date <= today.date); return olds.length ? past.findLast(has) : past.find(r => r.date === today.date && has(r)); };
 
@@ -770,6 +785,8 @@ function futures(tr) {
   const pd = having(d => d.fut?.pc), pc = pd?.fut.pc, main = txOf(pd);
   mark(headOf('t-pc'), pd?.date);
   $('t-pc').innerHTML = pc ? table(['成交量 P/C 比', '未平倉量 P/C 比', '台指期'], [[f(pc.vol), f(pc.oi), main ? f(main[1], 0) : '—']]) : '';
+  const calc = tr.find(r => r.pc?.src);   // 從這天起未平倉比改由 FinMind 的資料計算
+  source('t-pc', calc ? `未平倉比 ${md(calc.date)} 起用 ${FM} 每日行情計算，之前是${TX}公布值；成交量比是${TX}公布值${pc?.volSrc ? `，${md(pd.date)} 還沒取得，先用 ${FM} 計算` : ''}` : TX);
   synthChart('c-ol', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call, o?.put); }, ' 口');
   synthChart('c-oa', past.slice(-30), r => { const o = r.opt?.foreign; return synth(o?.call?.slice(2), o?.put?.slice(2)); }, ' 千元');
   optionTable(); large();
@@ -783,7 +800,7 @@ const kindOf = m => m[6] === 'F' ? 'F' : 'W';   // 週三或週五到期。月�
 const KINDS = [['W', '週三到期'], ['F', '週五到期']];
 let atmExp = null, atmPick = false, straddle = {};   // atmPick：使用者自己選過週三或週五
 function atmMonths() {
-  const d = having(x => x.atm) || today, data = d.atm || {}, live = Object.keys(data).map(m => [m, expiry(m)]).filter(m => m[1] >= d.date).sort((a, b) => a[1] < b[1] ? -1 : 1);
+  const d = having(x => x.atm || x.straddle) || today, data = { ...d.straddle, ...d.atm }, live = Object.keys(data).map(m => [m, expiry(m)]).filter(m => m[1] >= d.date).sort((a, b) => a[1] < b[1] ? -1 : 1);
   atmExp ||= kindOf((live.find(m => m[1] > d.date) || live[0] || ['202612W1'])[0]);
   $('g-exp2').innerHTML = live.length ? KINDS.map(k => `<button data-kind="${k[0]}" aria-pressed="${k[0] === atmExp}">${k[1]}</button>`).join('') : '';
   expiries('exp2', Object.fromEntries(Object.entries(data).filter(x => kindOf(x[0]) === atmExp)), d.date);
@@ -800,15 +817,24 @@ function expiries(id, data, day = today.date) {
 let atmTab = 'day';
 function atm() {
   const m = $('exp2').value;
-  withDay(d => d.atm, [headOf('t-atm')], drawAtm);
-  withDay(d => atmTab === 'week' ? d.atm : d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
+  withDay(d => d.atm || d.straddle, [headOf('t-atm')], drawAtm);
+  withDay(d => atmTab === 'week' ? d.atm || straddle[d.date] : d.atm?.[m]?.t, [headOf('c-atm')], drawAtmLine);
 }
 function drawAtm() {
-  const x = cur.atm?.[$('exp2').value];
+  const x = cur.atm?.[$('exp2').value], y = cur.straddle?.[$('exp2').value], fm = y && (!x || x.k === y[0]);   // y：FinMind 算的 [履約價, 收盤, 結算價, 前一日結算價] 價平和
+  const top = (k, sum) => `<span class="big">${k}</span><span class="mute">加權指數 ${f(cur.taiex.close)}</span><span class="r">價平和 ${sum} 點</span>`;
   $('atm').innerHTML = '';
+  source('t-atm', !x && !y ? '' : !fm ? TX : x ? `價平和用 ${FM} 每日行情計算；報價為${TX}` : `${FM} 每日行情計算`);
+  if (fm && !x) {
+    const px = v => ok(v) ? f(v, v % 1 ? 1 : 0) : '—', g = diff(y[1], y[3]);
+    $('atm').innerHTML = top(y[0], px(y[1]));
+    $('t-atm').innerHTML = table(['買權＋賣權', '價平和'], [['收盤', `<b>${px(y[1])}</b>`], ['漲跌', col(g, ok(g) && g % 1 ? 1 : 0)], ['結算價', px(y[2])], ['前一日結算價', px(y[3])]])
+      + `<p class="note">${ok(y[1]) ? '' : '這個履約價當天有一邊沒有成交，所以沒有收盤的價平和。'}買權和賣權各自的報價等${TX}公布後才會顯示，通常是隔天早上。</p>`;
+    return;
+  }
   if (!x) { $('t-atm').innerHTML = '<p class="note">這一天沒有報價資料。</p>'; return; }
-  const [c, p] = x.q, sum = ok(c[3]) && ok(p[3]) ? c[3] + p[3] : null, px = v => ok(v) ? f(v, v % 1 ? 1 : 0) : '—', n = v => f(v, 0);
-  $('atm').innerHTML = `<span class="big">${x.k}</span><span class="mute">加權指數 ${f(cur.taiex.close)}</span><span class="r">價平和 ${px(sum)} 點</span>`;
+  const [c, p] = x.q, sum = fm ? y[1] : ok(c[3]) && ok(p[3]) ? c[3] + p[3] : null, px = v => ok(v) ? f(v, v % 1 ? 1 : 0) : '—', n = v => f(v, 0);
+  $('atm').innerHTML = top(x.k, px(sum));
   const row = (name, j, g) => [name, g(c[j]), g(p[j])];
   $('t-atm').innerHTML = table(['', '<span class="up">買權 Call</span>', '<span class="down">賣權 Put</span>'], [row('收盤', 3, v => `<b>${px(v)}</b>`), row('漲跌', 7, v => col(v, v % 1 ? 1 : 0)), row('開盤', 0, px), row('最高', 1, px), row('最低', 2, px), row('結算價', 4, px), row('成交量（口）', 5, n), row('未平倉（口）', 6, n)]);
 }
@@ -841,6 +867,7 @@ function drawAtmLine() {
   $('p-atm').innerHTML = T.map(t => `<button data-atm="${t[0]}" aria-pressed="${t[0] === atmTab}">${t[1]}</button>`).join('');
   $('atm-k').textContent = x ? `${$('exp2').value}　${x.k}` : '';
   $('atm-week').innerHTML = $('t-week').innerHTML = '';
+  source('c-atm', atmTab === 'week' ? `${FM} 每日行情計算，部分日子用${TX}資料` : `每分鐘成交為${TX}；上週的每日價平和為 ${FM} 計算`);
   // 只有當天最近到期的合約才有上週可以比
   const [now, was] = weekPair($('exp2').value), same = now && now.at(-1).d === cur.date && now[0].m === $('exp2').value, ref = same && was?.find(r => r.w === now.at(-1).w);
   if (ref) {
@@ -934,7 +961,7 @@ function drawChain() {
 function render() {
   stocks = cur.stocks.map(toStock);
   const tr = upTo(site.trend || []).slice(-TREND);
-  market(tr); institutions(); margins(tr); themes(); holders(); rank(); futures(tr);
+  market(tr); institutions(); margins(tr); themes(); holders(); rank(); futures(tr); sources();
 }
 
 async function openStock(code) {

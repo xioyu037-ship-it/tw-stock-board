@@ -71,7 +71,7 @@ button.th:hover{background:var(--head)}button.th[aria-pressed=true]{background:c
 #q{flex:1 1 180px;max-width:280px;font-size:16px}
 .day,.old{display:inline-block;margin-left:8px;padding:0 6px;border:1px solid var(--amber);border-radius:4px;font-size:12px;font-weight:400;font-style:normal;line-height:18px;color:var(--ink,inherit);vertical-align:middle;white-space:nowrap}.day{border-color:var(--line);color:var(--mute)}
 #margin :is(#t-ms,#t-mo,.mg) :is(th,td){padding-inline:5px}.mg td{padding-block:3px}.mg h4{font-size:14px;margin:12px 0 4px}.nl{display:inline-block;line-height:32px}.nl small{color:var(--mute);margin-left:5px}.card[hidden]{display:none}.credit{gap:2px 24px}.upright,.under{display:none}
-.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}.src a{color:inherit}
 .sm{min-height:32px;padding:0 10px;font-size:13px}.btns{display:flex;gap:6px}a.sm{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:4px;color:var(--blue);text-decoration:none}a.sm:hover{background:var(--head)}
 .per{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-bottom:8px}.per button{flex:none;min-height:36px;padding:0 5px;font-size:13px}
 .kbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:13px;min-height:36px;margin-top:4px}.kbar .r{margin-left:auto;display:flex;gap:6px}.kbar button{min-width:36px}
@@ -172,7 +172,7 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交值（億）</th><th>成交量（張）</th><th class="g">當日高低</th><th class="g">當日走勢</th></tr></thead><tbody id="rows"></tbody></table></div>
 </div></section>
 </main>
-<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>、<a href="https://www.tdcc.com.tw/">臺灣集中保管結算所</a>；期貨與選擇權歷史資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
+<footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>、<a href="https://www.tdcc.com.tw/">臺灣集中保管結算所</a>；期貨與選擇權、櫃買指數、ETF 的部分資料由 <a href="https://finmindtrade.com/">FinMind</a> 提供，用在哪裡標在各卡片下方。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
 <dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="line" id="dp"></div><dl class="ohlc" id="do"></dl><div class="ch" id="c-stock"></div><p class="note" id="dn"></p><button id="dx" style="margin-top:10px">關閉</button></dialog>
 <script src="draw.js"></script>
 <script src="app.js"></script>
