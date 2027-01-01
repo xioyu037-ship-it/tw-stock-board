@@ -103,7 +103,7 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 </head>
 <body>
 <header><div class="w"><b>看板</b>
-<nav aria-label="區塊"><a href="#market">大盤</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#deriv">期貨選擇權</a><a href="#theme">題材</a><a href="#holders">大戶</a><a href="#rank">個股排行</a></nav>
+<nav aria-label="區塊"><a href="#market">大盤</a><a href="#deriv">期貨選擇權</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#theme">題材</a><a href="#holders">大戶</a><a href="#rank">個股排行</a></nav>
 <select id="day" aria-label="選擇交易日"></select></div></header>
 <main class="w">
 <p id="msg" role="status">正在讀取資料…</p>
@@ -119,25 +119,6 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="card full"><div class="top"><h3>類股成交比重</h3><span class="mute">近 60 個交易日</span></div><div class="tabs" id="b-sec" role="group" aria-label="類股"></div>
 <div class="duo"><div><div class="line" id="sec"></div><div class="ch tall" id="c-sec"></div></div><div><div id="t-sec"></div><p class="note">比重是類股成交金額除以大盤總成交金額。電子、金融、航運是證交所的分類；重電是題材名單裡的重電股加總；傳產是其餘類股扣掉重電。大盤還包含 ETF，所以加起來不到 100%。</p></div></div></div>
 </div><div class="tiles" id="tiles"></div></section>
-
-<section id="inst"><h2>三大法人</h2><div class="grid">
-<div class="card"><div class="top"><h3>三大法人買賣超</h3><span class="mute">億元</span></div><div class="ch" id="c-inst"></div><div id="t-inst"></div></div>
-<div class="card"><div class="top"><h3>外資買賣超</h3><span class="mute">張</span></div><div class="tabs" id="b-foreign"></div><div id="t-foreign"></div></div>
-<div class="card"><div class="top"><h3>投信買賣超</h3><span class="mute">張</span></div><div class="tabs" id="b-trust"></div><div id="t-trust"></div></div>
-</div></section>
-
-<section id="margin"><h2>融資融券</h2><div class="grid">
-<div class="card half"><div class="top"><h3>融資融券餘額</h3><span class="mute">左：融券張數　右：融資億元</span></div><div class="ch" id="c-mg"></div><div id="t-mg"></div></div>
-<div class="card half"><div class="top"><h3>資券扣除 ETF</h3><span class="mute">左：融券張數　右：融資張數</span></div><div class="ch" id="c-mx"></div><div id="t-mx"></div></div>
-<div class="card half"><div class="top"><h3>信用交易統計（上市）</h3></div><div class="line credit" id="ms"></div><div class="scroll" id="t-ms"></div></div>
-<div class="card half"><div class="top"><h3>信用交易統計（上櫃）</h3></div><div class="line credit" id="mo"></div><div class="scroll" id="t-mo"></div><p class="note">櫃買中心的開放資料只有張數，沒有融資金額。市場合計由每檔股票相加。</p></div>
-<div class="card full"><div class="top"><h3>ETF 累積趨勢</h3><select id="etf-s" aria-label="選擇 ETF"></select></div><div class="tabs per" id="p-etf" role="group" aria-label="累積期間"></div>
-<div class="duo"><div><h4 id="h-ef">外資買賣超</h4><div class="line" id="ef"></div><div class="ch tall" id="c-ef"></div></div><div><h4 id="h-em">融資增減</h4><div class="line" id="em"></div><div class="ch tall" id="c-em"></div></div></div>
-<div id="t-etf"></div><p class="note">單位是張。圓柱是每天的增減，折線從期間的第一天開始累加。名單是台灣正2、反1，加上市值前 5 大的主動式 ETF。</p></div>
-<div class="card full"><div class="top"><h3>主動式 ETF 每日買賣</h3><span class="mute">市值前 5 大</span></div><div class="tabs" id="b-act" role="group" aria-label="選擇主動式 ETF"></div><div class="line" id="act"></div><div class="duo" id="t-act"></div><p class="note" id="act-n"></p></div>
-<div class="card half"><div class="top"><h3>上市資券增加前十大</h3><span class="mute">張</span></div><div class="tabs" id="b-top-tse" role="group" aria-label="上市排序"></div><div class="mg" id="t-top-tse"></div></div>
-<div class="card half"><div class="top"><h3>上櫃資券增加前十大</h3><span class="mute">張</span></div><div class="tabs" id="b-top-otc" role="group" aria-label="上櫃排序"></div><div class="mg" id="t-top-otc"></div></div>
-</div></section>
 
 <section id="deriv"><h2>期貨與選擇權</h2><div class="grid">
 <div class="card"><div class="top"><h3>台指期</h3><span class="mute">近 20 日</span></div><div class="line" id="tx"></div><div class="ch" id="c-tx"></div><div id="t-tx"></div><div id="t-first"></div></div>
@@ -158,6 +139,25 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="card full"><div class="tabs" id="b-lg"></div><div class="scroll" id="t-lg"></div></div>
 <div class="card half"><h3 id="h-l5"></h3><div class="ch" id="c-l5"></div></div>
 <div class="card half"><h3 id="h-l10"></h3><div class="ch" id="c-l10"></div></div>
+</div></section>
+
+<section id="inst"><h2>三大法人</h2><div class="grid">
+<div class="card"><div class="top"><h3>三大法人買賣超</h3><span class="mute">億元</span></div><div class="ch" id="c-inst"></div><div id="t-inst"></div></div>
+<div class="card"><div class="top"><h3>外資買賣超</h3><span class="mute">張</span></div><div class="tabs" id="b-foreign"></div><div id="t-foreign"></div></div>
+<div class="card"><div class="top"><h3>投信買賣超</h3><span class="mute">張</span></div><div class="tabs" id="b-trust"></div><div id="t-trust"></div></div>
+</div></section>
+
+<section id="margin"><h2>融資融券</h2><div class="grid">
+<div class="card half"><div class="top"><h3>融資融券餘額</h3><span class="mute">左：融券張數　右：融資億元</span></div><div class="ch" id="c-mg"></div><div id="t-mg"></div></div>
+<div class="card half"><div class="top"><h3>資券扣除 ETF</h3><span class="mute">左：融券張數　右：融資張數</span></div><div class="ch" id="c-mx"></div><div id="t-mx"></div></div>
+<div class="card half"><div class="top"><h3>信用交易統計（上市）</h3></div><div class="line credit" id="ms"></div><div class="scroll" id="t-ms"></div></div>
+<div class="card half"><div class="top"><h3>信用交易統計（上櫃）</h3></div><div class="line credit" id="mo"></div><div class="scroll" id="t-mo"></div><p class="note">櫃買中心的開放資料只有張數，沒有融資金額。市場合計由每檔股票相加。</p></div>
+<div class="card full"><div class="top"><h3>ETF 累積趨勢</h3><select id="etf-s" aria-label="選擇 ETF"></select></div><div class="tabs per" id="p-etf" role="group" aria-label="累積期間"></div>
+<div class="duo"><div><h4 id="h-ef">外資買賣超</h4><div class="line" id="ef"></div><div class="ch tall" id="c-ef"></div></div><div><h4 id="h-em">融資增減</h4><div class="line" id="em"></div><div class="ch tall" id="c-em"></div></div></div>
+<div id="t-etf"></div><p class="note">單位是張。圓柱是每天的增減，折線從期間的第一天開始累加。名單是台灣正2、反1，加上市值前 5 大的主動式 ETF。</p></div>
+<div class="card full"><div class="top"><h3>主動式 ETF 每日買賣</h3><span class="mute">市值前 5 大</span></div><div class="tabs" id="b-act" role="group" aria-label="選擇主動式 ETF"></div><div class="line" id="act"></div><div class="duo" id="t-act"></div><p class="note" id="act-n"></p></div>
+<div class="card half"><div class="top"><h3>上市資券增加前十大</h3><span class="mute">張</span></div><div class="tabs" id="b-top-tse" role="group" aria-label="上市排序"></div><div class="mg" id="t-top-tse"></div></div>
+<div class="card half"><div class="top"><h3>上櫃資券增加前十大</h3><span class="mute">張</span></div><div class="tabs" id="b-top-otc" role="group" aria-label="上櫃排序"></div><div class="mg" id="t-top-otc"></div></div>
 </div></section>
 
 <section id="theme"><h2>題材資金流向</h2><div class="grid">
