@@ -618,8 +618,9 @@ function drawThemes() {
 }
 
 /* ---------- 大戶持股（每週） ---------- */
+const HO_M = [['up', '增加最多'], ['run', '連續增加'], ['most', '4 週裡有 3 週增加']];
 const HO_T = [[0, '400 張以上'], [1, '1000 張以上']];   // 每週檔案的欄位：0 是 400 張以上，1 是 1000 張以上，2 是 10 張以下，3 是股東人數
-let holdS = { dates: [], s: {} }, hoT = 0, hoN = 1, hoW = '', hoRun = 0, hoMode = 'run';   // hoN：看近幾週的增減。hoW：選了哪一週，空白是最新一週
+let holdS = { dates: [], s: {} }, hoT = 0, hoN = 1, hoW = '', hoRun = 0, hoMode = 'up';   // hoN：看近幾週的增減。hoW：選了哪一週，空白是最新一週
 const holdFiles = new Map();
 const holdWeek = async d => {
   if (!d) return null;
@@ -632,42 +633,43 @@ async function holders() {
   const before = all[i - hoN], [now, old] = await Promise.all([holdWeek(pick), holdWeek(before)]);
   if (run !== hoRun) return;
   $('ho-w').innerHTML = all.slice(1).reverse().map((d, k) => `<option value="${d}"${d === pick ? ' selected' : ''}>${slash(d)}${k ? '' : '（最新）'}</option>`).join('');
-  $('ho-w').hidden = $('ho-n').hidden = all.length < 2;
+  $('ho-w').hidden = all.length < 2;
+  $('ho-n').hidden = all.length < 2 || hoMode !== 'up';   // 看近幾週只用在增加最多
+  $('ho-m').innerHTML = HO_M.map(([k, t]) => `<button data-m="${k}" aria-pressed="${k === hoMode}">${t}</button>`).join('');
   $('ho-t').innerHTML = HO_T.map(x => `<button data-t="${x[0]}" aria-pressed="${x[0] === hoT}">${x[1]}</button>`).join('');
   mark(headOf('ho-up'), now ? pick : null, true);
-  mark(headOf('ho-run'), now ? pick : null, true);
-  $('ho-d').textContent = now && old ? `${slash(pick)}，與 ${slash(before)} 比較` : '';
-  $('ho-note').textContent = $('ho-run').innerHTML = $('ho-run-n').textContent = '';
-  $('ho-run').closest('.card').hidden = i < 1;
+  $('ho-d').textContent = hoMode === 'up' && now && old ? `${slash(pick)}，與 ${slash(before)} 比較` : '';
+  $('ho-note').textContent = '';
   if (i < 0) { $('ho-up').innerHTML = holdS.dates.length ? `<p class="note">大戶持股從 ${slash(holdS.dates[0])} 開始累積，請選之後的日期。</p>` : NONE; return; }
   const least = +$('ho-v').value;   // 成交量濾網（張），用目前顯示那天的成交量
   const list = stocks.filter(s => !s.etf && s.vol > least && holdS.s[s.code]), at = (s, k) => holdS.s[s.code][hoT][k], gap = (s, k, n = 1) => diff(at(s, k), at(s, k - n));
   const only = least ? `只列 ${md(day)} 成交量超過 ${f(least, 0)} 張的股票。` : '', pt = (v, n = 2) => ok(v) ? col(v, n) : '—';
 
-  if (!now || !old) $('ho-up').innerHTML = `<p class="note">${i < hoN ? `${slash(pick)} 之前的資料不到 ${hoN} 週，請選較近的週次。` : '大戶持股讀取失敗，請重新整理。'}</p>`;
-  else {
-    const r = list.filter(s => gap(s, i, hoN) > 0).sort((a, b) => gap(b, i, hoN) - gap(a, i, hoN)).slice(0, PAGE), past = [0, 1, 2, 3].filter(k => k < i && (k || hoN > 1));
-    $('ho-up').innerHTML = r.length ? table(['股票', '大戶', hoN > 1 ? `近 ${hoN} 週` : '週增減', ...past.map(k => md(all[i - k])), '散戶增減', '人數增減'],
-      r.map(s => [hoName(s), f(at(s, i)) + '%', `<b>${pt(gap(s, i, hoN))}</b>`, ...past.map(k => pt(gap(s, i - k))), ...[2, 3].map(j => pt(diff(now[s.code]?.[j], old[s.code]?.[j]), j === 2 ? 2 : 0))]))
-      : `<p class="note">沒有${least ? '符合條件的' : ''}股票大戶持股增加。</p>`;
-    $('ho-note').textContent = `${only}${past.length ? '日期欄位是那一週的大戶增減。' : ''}${hoN > 1 ? `散戶與人數也是近 ${hoN} 週的增減。` : ''}增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。`;
+  if (hoMode === 'up') {
+    if (!now || !old) $('ho-up').innerHTML = `<p class="note">${i < hoN ? `${slash(pick)} 之前的資料不到 ${hoN} 週，請選較近的週次。` : '大戶持股讀取失敗，請重新整理。'}</p>`;
+    else {
+      const r = list.filter(s => gap(s, i, hoN) > 0).sort((a, b) => gap(b, i, hoN) - gap(a, i, hoN)).slice(0, PAGE), past = [0, 1, 2, 3].filter(k => k < i && (k || hoN > 1));
+      $('ho-up').innerHTML = r.length ? table(['股票', '大戶', hoN > 1 ? `近 ${hoN} 週` : '週增減', ...past.map(k => md(all[i - k])), '散戶增減', '人數增減'],
+        r.map(s => [hoName(s), f(at(s, i)) + '%', `<b>${pt(gap(s, i, hoN))}</b>`, ...past.map(k => pt(gap(s, i - k))), ...[2, 3].map(j => pt(diff(now[s.code]?.[j], old[s.code]?.[j]), j === 2 ? 2 : 0))]))
+        : `<p class="note">沒有${least ? '符合條件的' : ''}股票大戶持股增加。</p>`;
+      $('ho-note').textContent = `${only}${past.length ? '日期欄位是那一週的大戶增減。' : ''}${hoN > 1 ? `散戶與人數也是近 ${hoN} 週的增減。` : ''}增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。`;
+    }
+    return;
   }
-
-  $('ho-m').innerHTML = [['run', '連續增加'], ['most', '4 週裡有 3 週增加']].map(([k, t]) => `<button data-m="${k}" aria-pressed="${k === hoMode}">${t}</button>`).join('');
   if (hoMode === 'most') {   // 最近 4 週至少 3 週增加，比 4 週合計
     const last = [0, 1, 2, 3], ups = s => last.filter(k => gap(s, i - k) > 0).length;
     const r = i < 4 ? [] : list.map(s => [s, ups(s)]).filter(x => x[1] > 2 && gap(x[0], i, 4) > 0).sort((a, b) => gap(b[0], i, 4) - gap(a[0], i, 4)).slice(0, PAGE * 2);
-    $('ho-run').innerHTML = r.length ? table(['股票', '增加週數', '近 4 週', ...last.map(k => md(all[i - k])), '大戶'], r.map(([s, n]) => [hoName(s), `<em class="tag ${n === 4 ? 'up' : 'mute'}">${n === 4 ? '4 週全增' : '3 週增'}</em>`, `<b>${pt(gap(s, i, 4))}</b>`, ...last.map(k => pt(gap(s, i - k))), f(at(s, i)) + '%']))
+    $('ho-up').innerHTML = r.length ? table(['股票', '增加週數', '近 4 週', ...last.map(k => md(all[i - k])), '大戶'], r.map(([s, n]) => [hoName(s), `<em class="tag ${n === 4 ? 'up' : 'mute'}">${n === 4 ? '4 週全增' : '3 週增'}</em>`, `<b>${pt(gap(s, i, 4))}</b>`, ...last.map(k => pt(gap(s, i - k))), f(at(s, i)) + '%']))
       : `<p class="note">${i < 4 ? `${slash(pick)} 之前的資料不到 4 週，請選較近的週次。` : `沒有${least ? '符合條件的' : ''}股票在 4 週裡有 3 週增加。`}</p>`;
-    $('ho-run-n').textContent = r.length ? `${only}最近 4 週裡至少有 3 週增加，照 4 週合計的增加幅度排序。日期欄位是那一週的大戶增減，單位是百分點。` : '';
+    $('ho-note').textContent = r.length ? `${only}最近 4 週裡至少有 3 週增加，照 4 週合計的增加幅度排序。日期欄位是那一週的大戶增減，單位是百分點。` : '';
     return;
   }
 
   // 大戶連續增加：從選的那一週往前數，週數多的在前面，一樣多的比累計增加
   const weeks = s => { let n = 0; while (gap(s, i - n) > 0) n++; return n; };
   const runs = list.map(s => [s, weeks(s)]).filter(x => x[1] > 1).sort((a, b) => b[1] - a[1] || gap(b[0], i, b[1]) - gap(a[0], i, a[1])).slice(0, PAGE * 2);
-  $('ho-run').innerHTML = runs.length ? table(['股票', '連續增加', '累計增加', '本週增減', '大戶', '起算'], runs.map(([s, n]) => [hoName(s), `<b>${n} 週</b>${n === i ? ' 以上' : ''}`, pt(gap(s, i, n)), pt(gap(s, i)), f(at(s, i)) + '%', slash(all[i - n])])) : `<p class="note">沒有${least ? '符合條件的' : ''}股票連續增加 2 週以上。</p>`;
-  $('ho-run-n').textContent = runs.length ? `${only}大戶持股比例每週都比前一週高才算連續，只要有一週持平或減少就重新計算。每週只增加一點點也會算，所以請一起看累計增加多少。起算日是開始增加前的那一週，資料最早到 ${slash(holdS.dates[0])}。` : '';
+  $('ho-up').innerHTML = runs.length ? table(['股票', '連續增加', '累計增加', '本週增減', '大戶', '起算'], runs.map(([s, n]) => [hoName(s), `<b>${n} 週</b>${n === i ? ' 以上' : ''}`, pt(gap(s, i, n)), pt(gap(s, i)), f(at(s, i)) + '%', slash(all[i - n])])) : `<p class="note">沒有${least ? '符合條件的' : ''}股票連續增加 2 週以上。</p>`;
+  $('ho-note').textContent = runs.length ? `${only}大戶持股比例每週都比前一週高才算連續，只要有一週持平或減少就重新計算。每週只增加一點點也會算，所以請一起看累計增加多少。起算日是開始增加前的那一週，資料最早到 ${slash(holdS.dates[0])}。` : '';
 }
 
 function toStock(r) {
