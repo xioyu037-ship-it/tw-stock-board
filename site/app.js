@@ -705,6 +705,27 @@ function rank() {
   }).join('') || `<tr><td colspan="8" class="mute">${k ? '找不到這檔股票。本站只收上市股票與 ETF，不含上櫃。' : tab === 'fav' ? '還沒有自選股。點股票左邊的星號加入，會記在這個瀏覽器。' : '沒有符合的股票。'}</td></tr>`;
 }
 
+/* ---------- 成交量突然增加 ---------- */
+let volS = { dates: [], s: {} }, suN = 5;   // suN：和前幾個交易日的平均比
+function surge() {
+  const i = volS.dates.indexOf(cur.date), least = +$('su-v').value, way = +$('su-p').value, N = suN;
+  mark(headOf('su'), i < 0 ? null : cur.date);
+  $('su-n').innerHTML = [5, 20].map(n => `<button data-n="${n}" aria-pressed="${n === N}">和前 ${n} 日平均比</button>`).join('');
+  $('su-d').textContent = $('su-note').textContent = '';
+  if (i < N) { $('su').innerHTML = volS.dates.length ? `<p class="note">${slash(cur.date)} 之前的成交量資料不到 ${N} 個交易日，請選較近的日期。</p>` : NONE; return; }
+  const all = [];
+  for (const s of stocks) {
+    const past = volS.s[s.code]?.slice(i - N, i);
+    if (!past || !past.every(ok) || past.filter(v => !v).length > N / 5 || !(s.vol > least) || (way && !(s.p * way > 0))) continue;   // 剛上市或停牌很多天的不算
+    const avg = past.reduce((a, b) => a + b, 0) / N;
+    if (avg && s.vol / avg >= 2) all.push({ s, avg, x: s.vol / avg, was: past.at(-1) });
+  }
+  const r = all.sort((a, b) => b.x - a.x).slice(0, PAGE * 2), lots = (s, j) => ok(cur.flow?.[s.code]?.[j]) ? col(cur.flow[s.code][j] / 1000) : '—';
+  $('su-d').textContent = `2 倍以上共 ${all.length} 檔${all.length > r.length ? `，列出前 ${r.length} 檔` : ''}`;
+  $('su').innerHTML = r.length ? table(['股票', '倍數', '漲跌幅', '成交量', `前 ${N} 日平均`, '前一日', '收盤', '外資', '投信'], r.map(({ s, avg, x, was }) => [hoName(s), `<b>${f(x, 1)} 倍</b>`, ok(s.p) ? col(s.p, 2, '%') : '—', f(s.vol, 0), f(avg, 0), f(was, 0), f(s.c), lots(s, 0), lots(s, 1)])) : '<p class="note">沒有符合條件的股票。</p>';
+  $('su-note').textContent = `倍數 = 當天成交量 ÷ 前 ${N} 個交易日的平均成交量（不含當天）。只列 ${md(cur.date)} 成交量超過 ${f(least, 0)} 張的股票，單位是張。外資與投信是當天買賣超。價格沒什麼變、外資和投信又一買一賣時，可能只是法人之間換手，不一定是市場追價。`;
+}
+
 const NAMES = [['foreign', '外資', 'teal'], ['trust', '投信', 'amber'], ['dealer', '自營商', 'pink']];
 // 合成部位。a: 買權 [買, 賣]，b: 賣權 [買, 賣]
 const synth = (a, b) => a && b ? { long: a[0] + b[1], short: a[1] + b[0] } : {};
@@ -1008,7 +1029,7 @@ function drawChain() {
 function render() {
   stocks = cur.stocks.map(toStock);
   const tr = upTo(site.trend || []).slice(-TREND);
-  market(tr); institutions(); margins(tr); themes(); holders(); rank(); futures(tr);
+  market(tr); institutions(); margins(tr); themes(); holders(); rank(); surge(); futures(tr);
 }
 
 async function openStock(code) {
@@ -1106,6 +1127,12 @@ $('theme').onclick = e => {
   themes();
   [...$('theme').querySelectorAll('button')].find(x => n ? x.dataset.n === n : who ? x.dataset.who === who : dealer ? x.dataset.dealer === dealer : x.dataset.th === th)?.focus({ preventScroll: true });
 };
+$('su-v').onchange = $('su-p').onchange = surge;
+$('surge').onclick = e => {
+  const { n, c } = e.target.closest('button')?.dataset || {};
+  if (c) return openStock(c);
+  if (n) { suN = +n; surge(); $('su-n').querySelector(`[data-n="${n}"]`).focus({ preventScroll: true }); }
+};
 $('ho-v').onchange = () => holders();
 $('ho-n').onchange = e => { hoN = +e.target.value; holders(); };
 $('ho-w').onchange = e => { hoW = e.target.value === holdS.dates.filter(d => d <= cur.date).at(-1) ? '' : e.target.value; holders(); };
@@ -1146,6 +1173,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   try { vix = await getJSON('data/vix.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { straddle = await getJSON('data/straddle.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { holdS = await getJSON('data/holders-series.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { volS = await getJSON('data/volume.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
   $('fa').textContent = `最後更新：${site.updated}。`;
   await show(site.days[0]);

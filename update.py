@@ -1703,11 +1703,14 @@ def summarize(files, trading):
         day["flow10"] = {code: total.get(code, [0, 0]) for code in day["flow"]}
         save(files[i], day)
 
-    recent, closes = days[-HISTORY_DAYS:], {}
+    recent, closes, volumes = days[-HISTORY_DAYS:], {}, {}
     for i, day in enumerate(recent):
         for s in day["stocks"]:
             closes.setdefault(s[0], [None] * len(recent))[i] = s[7]
+            if re.fullmatch(r"[1-9]\d{3}", s[0]):   # 只算股票，不含 ETF
+                volumes.setdefault(s[0], [None] * len(recent))[i] = round(s[2] / 1000)
     save(DATA / "history.json", {"dates": [x["date"] for x in recent], "close": closes})
+    save(DATA / "volume.json", {"dates": [x["date"] for x in recent], "s": volumes})   # 每天成交幾張，用來找成交量突然增加的股票
     attempt("題材資金流向", build_themes, recent)
 
     trend = []
