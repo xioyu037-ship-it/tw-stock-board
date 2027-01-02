@@ -1,1 +1,1 @@
-{"updated":"2027/01/02 20:50","failures":["期交所 tx：RuntimeError 無法取得 https://openapi.taifex.com.tw/v1/DailyMarketReportFut：HTTP Error 403: Forbidden"]}
+{"updated":"2027/01/02 21:07","failures":["期交所 tx：RuntimeError 無法取得 https://openapi.taifex.com.tw/v1/DailyMarketReportFut：HTTP Error 403: Forbidden"]}
