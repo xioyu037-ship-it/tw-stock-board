@@ -619,7 +619,7 @@ function drawThemes() {
 
 /* ---------- 大戶持股（每週） ---------- */
 const HO_T = [[0, '400 張以上'], [1, '1000 張以上']];   // 每週檔案的欄位：0 是 400 張以上，1 是 1000 張以上，2 是 10 張以下，3 是股東人數
-let holdDates = [], hoT = 0;
+let holdDates = [], hoT = 0, hoW = '', hoRun = 0;   // hoW：選了哪一週，空白是最新一週
 const holdFiles = new Map();
 const holdWeek = async d => {
   if (!d) return null;
@@ -627,9 +627,12 @@ const holdWeek = async d => {
   return holdFiles.get(d);
 };
 async function holders() {
-  const day = cur.date, dates = holdDates.filter(d => d <= day), d1 = dates.at(-1), d0 = dates.at(-2);
-  const [now, old] = await Promise.all([holdWeek(d1), holdWeek(d0)]);
-  if (cur.date !== day) return;
+  const day = cur.date, run = ++hoRun, all = holdDates.filter(d => d <= day), pick = all.includes(hoW) ? hoW : all.at(-1);
+  const dates = all.slice(0, all.indexOf(pick) + 1).slice(-5).reverse(), [d1, d0] = dates;   // 選的那一週與前 4 週，新的在前面
+  const weeks = await Promise.all(dates.map(holdWeek)), [now, old] = weeks;
+  if (run !== hoRun) return;
+  $('ho-w').innerHTML = all.slice(1).reverse().map((d, i) => `<option value="${d}"${d === d1 ? ' selected' : ''}>${slash(d)}${i ? '' : '（最新）'}</option>`).join('');
+  $('ho-w').hidden = all.length < 2;
   $('ho-t').innerHTML = HO_T.map(x => `<button data-t="${x[0]}" aria-pressed="${x[0] === hoT}">${x[1]}</button>`).join('');
   mark(headOf('ho-up'), now ? d1 : null, true);
   $('ho-d').textContent = now && old ? `${slash(d1)}，與 ${slash(d0)} 比較` : '';
@@ -639,10 +642,12 @@ async function holders() {
       : holdDates.length ? `<p class="note">大戶持股從 ${slash(holdDates[0])} 開始累積，請選之後的日期。</p>` : NONE;
     return;
   }
-  const by = new Map(stocks.map(s => [s.code, s])), gap = (c, j) => diff(now[c]?.[j], old[c]?.[j]);
-  const r = stocks.filter(s => !s.etf && gap(s.code, hoT) > 0).map(s => s.code).sort((a, b) => gap(b, hoT) - gap(a, hoT)).slice(0, PAGE);
-  $('ho-up').innerHTML = r.length ? table(['股票', '大戶', '週增減', '散戶增減', '人數增減'], r.map(c => [`<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}<small>${esc(c)}</small></button>`, f(now[c][hoT]) + '%', col(gap(c, hoT), 2), col(gap(c, 2), 2), col(gap(c, 3), 0)])) : '<p class="note">本週沒有股票的大戶持股增加。</p>';
-  $('ho-note').textContent = '增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。';
+  const by = new Map(stocks.map(s => [s.code, s])), gap = (c, j, i = 0, n = 1) => diff(weeks[i]?.[c]?.[j], weeks[i + n]?.[c]?.[j]);   // 第 i 週比再前 n 週增減多少
+  const past = weeks.slice(1, -1).map((_, i) => i + 1), pt = v => ok(v) ? col(v, 2) : '—';
+  const least = +$('ho-v').value;   // 成交量濾網（張），用目前顯示那天的成交量
+  const r = stocks.filter(s => !s.etf && s.vol > least && gap(s.code, hoT) > 0).map(s => s.code).sort((a, b) => gap(b, hoT) - gap(a, hoT)).slice(0, PAGE);
+  $('ho-up').innerHTML = r.length ? table(['股票', '大戶', '週增減', ...past.map(i => md(dates[i])), ...(weeks.length === 5 ? ['近 4 週'] : []), '散戶增減', '人數增減'], r.map(c => [`<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}<small>${esc(c)}</small></button>`, f(now[c][hoT]) + '%', col(gap(c, hoT), 2), ...past.map(i => pt(gap(c, hoT, i))), ...(weeks.length === 5 ? [pt(gap(c, hoT, 0, 4))] : []), col(gap(c, 2), 2), col(gap(c, 3), 0)])) : `<p class="note">本週沒有${least ? '符合條件的' : ''}股票大戶持股增加。</p>`;
+  $('ho-note').textContent = (least ? `只列 ${md(day)} 成交量超過 ${f(least, 0)} 張的股票。` : '') + (past.length ? `日期欄位是那一週的大戶增減${weeks.length === 5 ? '，近 4 週是四週合計' : ''}。` : '') + '增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。';
 }
 
 function toStock(r) {
@@ -827,12 +832,11 @@ function expiries(id, data, day = today.date) {
 let atmTab = 'day';
 const minuteOf = (d, m) => [d.atm?.[m], d.week?.[m]].find(a => a?.t);   // week：期交所沒有報價時，由手動下載的檔案補的走勢
 // 波動率指數（估計值）的每日走勢與 5 日、20 日平均
-let vix = {}, vixN = 60;
+let vix = {};
 function drawVix() {
   const d = Object.keys(vix).filter(x => x <= cur.date).sort(), v = d.map(x => vix[x]), end = d.length - 1;
-  const mean = n => v.map((_, i) => i + 1 < n ? null : v.slice(i + 1 - n, i + 1).reduce((a, b) => a + b, 0) / n), m5 = mean(5), m20 = mean(20), from = Math.max(0, d.length - vixN);
+  const mean = n => v.map((_, i) => i + 1 < n ? null : v.slice(i + 1 - n, i + 1).reduce((a, b) => a + b, 0) / n), m5 = mean(5), m20 = mean(20), from = Math.max(0, d.length - 60);
   mark(headOf('vix'), d[end]);
-  $('p-vix').innerHTML = [5, 20, 60].map(n => `<button data-vixn="${n}" aria-pressed="${n === vixN}">${n}日</button>`).join('');
   $('vix').innerHTML = end < 0 ? '' : `<span class="big">${f(v[end])}</span><span>比前一日 ${col(diff(v[end], v[end - 1]), 2)}</span><span class="r">5 日平均 ${ok(m5[end]) ? f(m5[end]) : '—'}　20 日平均 ${ok(m20[end]) ? f(m20[end]) : '—'}</span>`;
   plot('c-vix', d.slice(from), [
     { name: '當日', color: 'var(--blue)', v: v.slice(from), digits: 2 },
@@ -1029,8 +1033,6 @@ $('exp2').onchange = atm;
 $('deriv').onclick = e => {
   const { u, l, atm: at, kind: kd } = e.target.dataset;
   if (kd) { atmExp = kd; atmPick = true; atmMonths(); atm(); $('g-exp2').querySelector(`[data-kind="${kd}"]`).focus({ preventScroll: true }); return; }
-  const vn = e.target.closest('button')?.dataset.vixn;
-  if (vn) { vixN = +vn; drawVix(); $('p-vix').querySelector(`[data-vixn="${vn}"]`).focus({ preventScroll: true }); return; }
   if (at) { atmTab = at; atm(); $('p-atm').querySelector(`[data-atm="${at}"]`).focus({ preventScroll: true }); return; }
   if (u) { optUnit = u; optionTable(); $('b-opt').querySelector(`[data-u="${u}"]`).focus({ preventScroll: true }); }
   if (l) { largeTab = l; large(); $('b-lg').querySelector(`[data-l="${l}"]`).focus({ preventScroll: true }); }
@@ -1084,6 +1086,8 @@ $('theme').onclick = e => {
   themes();
   [...$('theme').querySelectorAll('button')].find(x => n ? x.dataset.n === n : who ? x.dataset.who === who : dealer ? x.dataset.dealer === dealer : x.dataset.th === th)?.focus({ preventScroll: true });
 };
+$('ho-v').onchange = () => holders();
+$('ho-w').onchange = e => { hoW = e.target.value === holdDates.filter(d => d <= cur.date).at(-1) ? '' : e.target.value; holders(); };
 $('holders').onclick = async e => {
   const b = e.target.closest('button');
   if (!b) return;
