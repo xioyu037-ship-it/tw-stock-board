@@ -103,7 +103,7 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 </head>
 <body>
 <header><div class="w"><b>看板</b>
-<nav aria-label="區塊"><a href="#market">大盤</a><a href="#deriv">期貨選擇權</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#theme">題材</a><a href="#holders">大戶</a><a href="#rank">個股排行</a></nav>
+<nav aria-label="區塊"><a href="#market">大盤</a><a href="#deriv">期貨選擇權</a><a href="#inst">三大法人</a><a href="#margin">融資融券</a><a href="#theme">題材</a><a href="#holders">大戶</a><a href="#volume">成交量</a><a href="#rank">個股排行</a></nav>
 <select id="day" aria-label="選擇交易日"></select></div></header>
 <main class="w">
 <p id="msg" role="status">正在讀取資料…</p>
@@ -170,11 +170,12 @@ header .w{flex-wrap:wrap;height:auto;gap:0 8px;padding-top:6px;justify-content:s
 <div class="card full"><div class="top"><h3>大戶持續增加</h3><span class="mute">門檻、週次與成交量和上方相同</span></div><div class="tabs" id="ho-m" role="group" aria-label="排行方式"></div><div class="scroll" id="ho-run"></div><p class="note" id="ho-run-n"></p></div>
 </div></section>
 
+<section id="volume"><h2>成交量</h2><div class="card" id="surge"><div class="top"><h3>成交量突然增加</h3><span class="mute" id="su-d"></span></div><div class="bar"><div class="tabs" id="su-n" role="group" aria-label="和前幾日平均比"></div><select id="su-m" aria-label="市場"><option value="all">上市＋上櫃</option><option value="tw">只看上市</option><option value="otc">只看上櫃</option></select><select id="su-p" aria-label="漲跌"><option value="0">漲跌都看</option><option value="1">只看上漲</option><option value="-1">只看下跌</option></select><select id="su-v" aria-label="成交量濾網"><option value="1000">日成交量超過 1,000 張</option><option value="5000">日成交量超過 5,000 張</option><option value="10000">日成交量超過 10,000 張</option></select></div><div class="scroll" id="su"></div><p class="note" id="su-note"></p></div></section>
+
 <section id="rank"><h2>個股排行</h2><div class="card">
 <div class="bar"><div class="tabs" id="tabs"></div><select id="kind" aria-label="證券類型"><option value="stock">只看股票</option><option value="etf">只看 ETF 等</option><option value="all">全部</option></select><input id="q" type="search" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱"></div>
 <div class="scroll"><table><thead><tr><th class="name">股票</th><th>收盤</th><th>漲跌</th><th>漲跌幅</th><th>成交值（億）</th><th>成交量（張）</th><th class="g">當日高低</th><th class="g">當日走勢</th></tr></thead><tbody id="rows"></tbody></table></div>
-</div>
-<div class="card" id="surge" style="margin-top:12px"><div class="top"><h3>成交量突然增加</h3><span class="mute" id="su-d"></span></div><div class="bar"><div class="tabs" id="su-n" role="group" aria-label="和前幾日平均比"></div><select id="su-m" aria-label="市場"><option value="all">上市＋上櫃</option><option value="tw">只看上市</option><option value="otc">只看上櫃</option></select><select id="su-p" aria-label="漲跌"><option value="0">漲跌都看</option><option value="1">只看上漲</option><option value="-1">只看下跌</option></select><select id="su-v" aria-label="成交量濾網"><option value="1000">日成交量超過 1,000 張</option><option value="5000">日成交量超過 5,000 張</option><option value="10000">日成交量超過 10,000 張</option></select></div><div class="scroll" id="su"></div><p class="note" id="su-note"></p></div></section>
+</div></section>
 </main>
 <footer><div class="w"><p>資料來源：<a href="https://www.twse.com.tw/">臺灣證券交易所</a>、<a href="https://www.tpex.org.tw/">證券櫃檯買賣中心</a>、<a href="https://www.taifex.com.tw/">臺灣期貨交易所</a>、<a href="https://www.tdcc.com.tw/">臺灣集中保管結算所</a>、<a href="https://finmindtrade.com/">FinMind</a>；主動式 ETF 的持股來自各投信公司。收盤後更新，非即時報價。<span id="fa"></span></p><p>本站與上述機構沒有關係。內容僅供參考，不構成投資建議。</p></div></footer>
 <dialog id="dlg" aria-labelledby="dt"><h3 id="dt"></h3><div class="line" id="dp"></div><dl class="ohlc" id="do"></dl><div class="ch" id="c-stock"></div><p class="note" id="dn"></p><button id="dx" style="margin-top:10px">關閉</button></dialog>
