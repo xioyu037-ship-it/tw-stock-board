@@ -619,35 +619,45 @@ function drawThemes() {
 
 /* ---------- 大戶持股（每週） ---------- */
 const HO_T = [[0, '400 張以上'], [1, '1000 張以上']];   // 每週檔案的欄位：0 是 400 張以上，1 是 1000 張以上，2 是 10 張以下，3 是股東人數
-let holdDates = [], hoT = 0, hoW = '', hoRun = 0;   // hoW：選了哪一週，空白是最新一週
+let holdS = { dates: [], s: {} }, hoT = 0, hoN = 1, hoW = '', hoRun = 0;   // hoN：看近幾週的增減。hoW：選了哪一週，空白是最新一週
 const holdFiles = new Map();
 const holdWeek = async d => {
   if (!d) return null;
   if (!holdFiles.has(d)) holdFiles.set(d, await getJSON(`data/holders/${d}.json`).catch(() => null));
   return holdFiles.get(d);
 };
+const hoName = s => `<button class="link" data-c="${esc(s.code)}">${esc(s.name)}<small>${esc(s.code)}</small></button>`;
 async function holders() {
-  const day = cur.date, run = ++hoRun, all = holdDates.filter(d => d <= day), pick = all.includes(hoW) ? hoW : all.at(-1);
-  const dates = all.slice(0, all.indexOf(pick) + 1).slice(-5).reverse(), [d1, d0] = dates;   // 選的那一週與前 4 週，新的在前面
-  const weeks = await Promise.all(dates.map(holdWeek)), [now, old] = weeks;
+  const day = cur.date, run = ++hoRun, all = holdS.dates.filter(d => d <= day), pick = all.includes(hoW) ? hoW : all.at(-1), i = all.indexOf(pick);
+  const before = all[i - hoN], [now, old] = await Promise.all([holdWeek(pick), holdWeek(before)]);
   if (run !== hoRun) return;
-  $('ho-w').innerHTML = all.slice(1).reverse().map((d, i) => `<option value="${d}"${d === d1 ? ' selected' : ''}>${slash(d)}${i ? '' : '（最新）'}</option>`).join('');
-  $('ho-w').hidden = all.length < 2;
+  $('ho-w').innerHTML = all.slice(1).reverse().map((d, k) => `<option value="${d}"${d === pick ? ' selected' : ''}>${slash(d)}${k ? '' : '（最新）'}</option>`).join('');
+  $('ho-w').hidden = $('ho-n').hidden = all.length < 2;
   $('ho-t').innerHTML = HO_T.map(x => `<button data-t="${x[0]}" aria-pressed="${x[0] === hoT}">${x[1]}</button>`).join('');
-  mark(headOf('ho-up'), now ? d1 : null, true);
-  $('ho-d').textContent = now && old ? `${slash(d1)}，與 ${slash(d0)} 比較` : '';
-  $('ho-note').textContent = '';
-  if (!now || !old) {
-    $('ho-up').innerHTML = now ? `<p class="note">目前只有 ${slash(d1)} 一週的資料。集保公布下一週的資料後，這裡會列出大戶持股比例增加最多的 10 檔股票。</p>`
-      : holdDates.length ? `<p class="note">大戶持股從 ${slash(holdDates[0])} 開始累積，請選之後的日期。</p>` : NONE;
-    return;
-  }
-  const by = new Map(stocks.map(s => [s.code, s])), gap = (c, j, i = 0, n = 1) => diff(weeks[i]?.[c]?.[j], weeks[i + n]?.[c]?.[j]);   // 第 i 週比再前 n 週增減多少
-  const past = weeks.slice(1, -1).map((_, i) => i + 1), pt = v => ok(v) ? col(v, 2) : '—';
+  mark(headOf('ho-up'), now ? pick : null, true);
+  mark(headOf('ho-run'), now ? pick : null, true);
+  $('ho-d').textContent = now && old ? `${slash(pick)}，與 ${slash(before)} 比較` : '';
+  $('ho-note').textContent = $('ho-run').innerHTML = $('ho-run-n').textContent = '';
+  $('ho-run').closest('.card').hidden = i < 1;
+  if (i < 0) { $('ho-up').innerHTML = holdS.dates.length ? `<p class="note">大戶持股從 ${slash(holdS.dates[0])} 開始累積，請選之後的日期。</p>` : NONE; return; }
   const least = +$('ho-v').value;   // 成交量濾網（張），用目前顯示那天的成交量
-  const r = stocks.filter(s => !s.etf && s.vol > least && gap(s.code, hoT) > 0).map(s => s.code).sort((a, b) => gap(b, hoT) - gap(a, hoT)).slice(0, PAGE);
-  $('ho-up').innerHTML = r.length ? table(['股票', '大戶', '週增減', ...past.map(i => md(dates[i])), ...(weeks.length === 5 ? ['近 4 週'] : []), '散戶增減', '人數增減'], r.map(c => [`<button class="link" data-c="${esc(c)}">${esc(by.get(c).name)}<small>${esc(c)}</small></button>`, f(now[c][hoT]) + '%', col(gap(c, hoT), 2), ...past.map(i => pt(gap(c, hoT, i))), ...(weeks.length === 5 ? [pt(gap(c, hoT, 0, 4))] : []), col(gap(c, 2), 2), col(gap(c, 3), 0)])) : `<p class="note">本週沒有${least ? '符合條件的' : ''}股票大戶持股增加。</p>`;
-  $('ho-note').textContent = (least ? `只列 ${md(day)} 成交量超過 ${f(least, 0)} 張的股票。` : '') + (past.length ? `日期欄位是那一週的大戶增減${weeks.length === 5 ? '，近 4 週是四週合計' : ''}。` : '') + '增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。';
+  const list = stocks.filter(s => !s.etf && s.vol > least && holdS.s[s.code]), at = (s, k) => holdS.s[s.code][hoT][k], gap = (s, k, n = 1) => diff(at(s, k), at(s, k - n));
+  const only = least ? `只列 ${md(day)} 成交量超過 ${f(least, 0)} 張的股票。` : '', pt = (v, n = 2) => ok(v) ? col(v, n) : '—';
+
+  if (!now || !old) $('ho-up').innerHTML = `<p class="note">${i < hoN ? `${slash(pick)} 之前的資料不到 ${hoN} 週，請選較近的週次。` : '大戶持股讀取失敗，請重新整理。'}</p>`;
+  else {
+    const r = list.filter(s => gap(s, i, hoN) > 0).sort((a, b) => gap(b, i, hoN) - gap(a, i, hoN)).slice(0, PAGE), past = [0, 1, 2, 3].filter(k => k < i && (k || hoN > 1));
+    $('ho-up').innerHTML = r.length ? table(['股票', '大戶', hoN > 1 ? `近 ${hoN} 週` : '週增減', ...past.map(k => md(all[i - k])), '散戶增減', '人數增減'],
+      r.map(s => [hoName(s), f(at(s, i)) + '%', `<b>${pt(gap(s, i, hoN))}</b>`, ...past.map(k => pt(gap(s, i - k))), ...[2, 3].map(j => pt(diff(now[s.code]?.[j], old[s.code]?.[j]), j === 2 ? 2 : 0))]))
+      : `<p class="note">沒有${least ? '符合條件的' : ''}股票大戶持股增加。</p>`;
+    $('ho-note').textContent = `${only}${past.length ? '日期欄位是那一週的大戶增減。' : ''}${hoN > 1 ? `散戶與人數也是近 ${hoN} 週的增減。` : ''}增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。`;
+  }
+
+  // 大戶連續增加：從選的那一週往前數，週數多的在前面，一樣多的比累計增加
+  const weeks = s => { let n = 0; while (gap(s, i - n) > 0) n++; return n; };
+  const runs = list.map(s => [s, weeks(s)]).filter(x => x[1] > 1).sort((a, b) => b[1] - a[1] || gap(b[0], i, b[1]) - gap(a[0], i, a[1])).slice(0, PAGE * 2);
+  $('ho-run').innerHTML = runs.length ? table(['股票', '連續增加', '累計增加', '本週增減', '大戶', '起算'], runs.map(([s, n]) => [hoName(s), `<b>${n} 週</b>${n === i ? ' 以上' : ''}`, pt(gap(s, i, n)), pt(gap(s, i)), f(at(s, i)) + '%', slash(all[i - n])])) : `<p class="note">沒有${least ? '符合條件的' : ''}股票連續增加 2 週以上。</p>`;
+  $('ho-run-n').textContent = runs.length ? `${only}大戶持股比例每週都比前一週高才算連續，只要有一週持平或減少就重新計算。每週只增加一點點也會算，所以請一起看累計增加多少。起算日是開始增加前的那一週，資料最早到 ${slash(holdS.dates[0])}。` : '';
 }
 
 function toStock(r) {
@@ -1087,7 +1097,8 @@ $('theme').onclick = e => {
   [...$('theme').querySelectorAll('button')].find(x => n ? x.dataset.n === n : who ? x.dataset.who === who : dealer ? x.dataset.dealer === dealer : x.dataset.th === th)?.focus({ preventScroll: true });
 };
 $('ho-v').onchange = () => holders();
-$('ho-w').onchange = e => { hoW = e.target.value === holdDates.filter(d => d <= cur.date).at(-1) ? '' : e.target.value; holders(); };
+$('ho-n').onchange = e => { hoN = +e.target.value; holders(); };
+$('ho-w').onchange = e => { hoW = e.target.value === holdS.dates.filter(d => d <= cur.date).at(-1) ? '' : e.target.value; holders(); };
 $('holders').onclick = async e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -1123,7 +1134,7 @@ $('dlg').onclick = e => { if (e.target === $('dlg')) $('dlg').close(); };
   try { sectors = await getJSON('data/sectors.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { vix = await getJSON('data/vix.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   try { straddle = await getJSON('data/straddle.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
-  try { holdDates = (await getJSON('data/holders.json')).dates; } catch { /* 第一次更新前還沒有這個檔案 */ }
+  try { holdS = await getJSON('data/holders-series.json'); } catch { /* 第一次更新前還沒有這個檔案 */ }
   $('day').innerHTML = site.days.map(d => `<option value="${esc(d)}">${esc(slash(d))}</option>`).join('');
   $('fa').textContent = `最後更新：${site.updated}。`;
   await show(site.days[0]);

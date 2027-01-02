@@ -48,6 +48,7 @@ FUTURES_VERSION = 3  # futures.json 的格式版本，改格式時加 1 就會�
 STRADDLE_DAYS = 45   # 價平和歷史補幾個交易日
 VIX_DAYS = 80        # 波動率指數補幾個交易日：圖表 60 天，加上算 20 日平均要多的 20 天
 KEEP_WEEKS = 104     # 大戶持股保留幾週
+SERIES_WEEKS = 53    # 網頁能往前看幾週的大戶持股
 ETF_DAYS = 61        # ETF 累積趨勢用幾個交易日（圖最多 60 天，第一天的增減要多一天）
 ETF_TOP = 5          # 列出市值前幾大的主動式 ETF
 ACTIVE_DAYS = 20     # 主動式 ETF 的每日買賣保留幾個交易日
@@ -1109,6 +1110,14 @@ def fetch_holders():
     return iso(day), out
 
 
+def update_holder_series(files):
+    """把每週的大戶持股整理成一個小檔，網頁用來算近幾週增減與連續增加：{"dates", "s": {代號: [400張以上%[], 1000張以上%[]]}}"""
+    weeks = {f.stem: load(f, {}) for f in sorted(HOLDERS.glob("*.json"))[-SERIES_WEEKS:]}
+    codes = sorted({s[0] for s in load(files[-1], {})["stocks"]} & {c for w in weeks.values() for c in w})
+    save(DATA / "holders-series.json", {"dates": list(weeks), "s": {
+        c: [[w[c][i] if c in w else None for w in weeks.values()] for i in (0, 1)] for c in codes}})
+
+
 def update_holders(today):
     """每週更新一次。距離上一份資料未滿 7 天就不用抓。"""
     HOLDERS.mkdir(parents=True, exist_ok=True)
@@ -1769,6 +1778,7 @@ def main():
     attempt("類股成交比重", update_sectors, files, market)
     log("大戶持股")
     update_holders(today)
+    attempt("大戶持股走勢", update_holder_series, files)
     log("台指期全日盤")
     update_ticks(latest)
     update_option_ticks(latest)
