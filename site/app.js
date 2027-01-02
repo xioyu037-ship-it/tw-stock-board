@@ -619,7 +619,7 @@ function drawThemes() {
 
 /* ---------- 大戶持股（每週） ---------- */
 const HO_T = [[0, '400 張以上'], [1, '1000 張以上']];   // 每週檔案的欄位：0 是 400 張以上，1 是 1000 張以上，2 是 10 張以下，3 是股東人數
-let holdS = { dates: [], s: {} }, hoT = 0, hoN = 1, hoW = '', hoRun = 0;   // hoN：看近幾週的增減。hoW：選了哪一週，空白是最新一週
+let holdS = { dates: [], s: {} }, hoT = 0, hoN = 1, hoW = '', hoRun = 0, hoMode = 'run';   // hoN：看近幾週的增減。hoW：選了哪一週，空白是最新一週
 const holdFiles = new Map();
 const holdWeek = async d => {
   if (!d) return null;
@@ -651,6 +651,16 @@ async function holders() {
       r.map(s => [hoName(s), f(at(s, i)) + '%', `<b>${pt(gap(s, i, hoN))}</b>`, ...past.map(k => pt(gap(s, i - k))), ...[2, 3].map(j => pt(diff(now[s.code]?.[j], old[s.code]?.[j]), j === 2 ? 2 : 0))]))
       : `<p class="note">沒有${least ? '符合條件的' : ''}股票大戶持股增加。</p>`;
     $('ho-note').textContent = `${only}${past.length ? '日期欄位是那一週的大戶增減。' : ''}${hoN > 1 ? `散戶與人數也是近 ${hoN} 週的增減。` : ''}增減單位是百分點。大戶包含外資、基金與公司派；散戶指持股 10 張以下；人數是全部股東人數。現金增資或減資也會讓比例變動。`;
+  }
+
+  $('ho-m').innerHTML = [['run', '連續增加'], ['most', '4 週裡有 3 週增加']].map(([k, t]) => `<button data-m="${k}" aria-pressed="${k === hoMode}">${t}</button>`).join('');
+  if (hoMode === 'most') {   // 最近 4 週至少 3 週增加，比 4 週合計
+    const last = [0, 1, 2, 3], ups = s => last.filter(k => gap(s, i - k) > 0).length;
+    const r = i < 4 ? [] : list.map(s => [s, ups(s)]).filter(x => x[1] > 2 && gap(x[0], i, 4) > 0).sort((a, b) => gap(b[0], i, 4) - gap(a[0], i, 4)).slice(0, PAGE * 2);
+    $('ho-run').innerHTML = r.length ? table(['股票', '增加週數', '近 4 週', ...last.map(k => md(all[i - k])), '大戶'], r.map(([s, n]) => [hoName(s), `<em class="tag ${n === 4 ? 'up' : 'mute'}">${n === 4 ? '4 週全增' : '3 週增'}</em>`, `<b>${pt(gap(s, i, 4))}</b>`, ...last.map(k => pt(gap(s, i - k))), f(at(s, i)) + '%']))
+      : `<p class="note">${i < 4 ? `${slash(pick)} 之前的資料不到 4 週，請選較近的週次。` : `沒有${least ? '符合條件的' : ''}股票在 4 週裡有 3 週增加。`}</p>`;
+    $('ho-run-n').textContent = r.length ? `${only}最近 4 週裡至少有 3 週增加，照 4 週合計的增加幅度排序。日期欄位是那一週的大戶增減，單位是百分點。` : '';
+    return;
   }
 
   // 大戶連續增加：從選的那一週往前數，週數多的在前面，一樣多的比累計增加
@@ -1102,8 +1112,9 @@ $('ho-w').onchange = e => { hoW = e.target.value === holdS.dates.filter(d => d <
 $('holders').onclick = async e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const { t, c } = b.dataset;
+  const { t, c, m } = b.dataset;
   if (c) return openStock(c);
+  if (m) { hoMode = m; await holders(); $('ho-m').querySelector(`[data-m="${m}"]`).focus({ preventScroll: true }); return; }
   hoT = +t;
   await holders();
   $('ho-t').querySelector(`[data-t="${t}"]`).focus({ preventScroll: true });
