@@ -35,6 +35,7 @@ DATA = Path(__file__).resolve().parent / "site" / "data"
 DAYS = DATA / "days"
 HOLDERS = DATA / "holders"   # 每週一個檔案
 THEMES = Path(__file__).resolve().parent / "themes.txt"   # 題材名單，可以自己修改
+OTC_SEED = THEMES.parent / "otc-seed.json.gz"   # 上櫃個股較早的資料，只用來補歷史
 MARGIN_LIST = Path(__file__).resolve().parent / "margin.txt"   # 固定顯示累積趨勢的 ETF 名單，可以自己修改
 TPE = timezone(timedelta(hours=8))
 PAUSE = 4            # 每次請求間隔秒數，太快會被暫時封鎖
@@ -1033,6 +1034,7 @@ def update_otc_index(old, today):
     return rows
 
 
+@functools.lru_cache(maxsize=None)
 def otc_rows(name):
     """櫃買中心開放資料的每檔資料，只有最新一天：(日期, [每檔])"""
     rows = [x for x in request(TPEX + name) if re.match(r"\d", text(x["SecuritiesCompanyCode"]))]
@@ -1050,6 +1052,34 @@ def fetch_otc_flow():
     key = next(k for k in rows[0] if re.sub(r"\s", "", k).endswith("(ForeignDealersexcluded)-Difference"))
     return d, {text(x["SecuritiesCompanyCode"]): num(x[key]) for x in rows
                if re.match(r"[1-9]\d{3}$|00", text(x["SecuritiesCompanyCode"]))}
+
+
+def fetch_otc_trust():
+    """上櫃每檔的投信買賣超（股），只存不是 0 的。"""
+    d, rows = otc_rows("tpex_3insti_daily_trading")
+    key = next(k for k in rows[0] if re.sub(r"\s", "", k) == "SecuritiesInvestmentTrustCompanies-Difference")
+    return d, {text(x["SecuritiesCompanyCode"]): num(x[key]) for x in rows
+               if re.fullmatch(r"[1-9]\d{3}", text(x["SecuritiesCompanyCode"])) and num(x[key])}
+
+
+def fetch_otc_quotes():
+    """上櫃每檔行情，只收股票：[代號, 名稱, 成交股數, 成交金額, 開, 高, 低, 收, 漲跌]，順序和上市的 stocks 相同"""
+    d, rows = otc_rows("tpex_mainboard_quotes")
+    return d, [[text(x["SecuritiesCompanyCode"]), text(x["CompanyName"])]
+               + [num(x[k]) for k in ("TradingShares", "TransactionAmount", "Open", "High", "Low", "Close", "Change")]
+               for x in rows if re.fullmatch(r"[1-9]\d{3}", text(x["SecuritiesCompanyCode"]))]
+
+
+def seed_otc():
+    """補上開始收錄以前的上櫃個股資料。開放資料只有最新一天，較早的整理在 otc-seed.json.gz，已經有的不會覆蓋。"""
+    if not OTC_SEED.exists():
+        return
+    for d, old in json.loads(gzip.decompress(OTC_SEED.read_bytes())).items():
+        day = load(DAYS / f"{d}.json", None)
+        lack = {k: v for k, v in old.items() if k not in day} if day else None
+        if lack:
+            save(DAYS / f"{d}.json", {**day, **lack})
+            log(f"  已補上 {d}")
 
 
 def fetch_otc_margin():
@@ -1705,7 +1735,7 @@ def summarize(files, trading):
 
     recent, closes, volumes = days[-HISTORY_DAYS:], {}, {}
     for i, day in enumerate(recent):
-        for s in day["stocks"]:
+        for s in day["stocks"] + (day.get("otc") or []):   # 上市加上櫃
             closes.setdefault(s[0], [None] * len(recent))[i] = s[7]
             if re.fullmatch(r"[1-9]\d{3}", s[0]):   # 只算股票，不含 ETF
                 volumes.setdefault(s[0], [None] * len(recent))[i] = round(s[2] / 1000)
@@ -1765,6 +1795,9 @@ def main():
     log("上櫃融資融券與外資買賣超")
     attempt("上櫃融資融券", update_otc, "marginOtc", fetch_otc_margin)
     attempt("上櫃外資買賣超", update_otc, "flowOtc", fetch_otc_flow)
+    attempt("上櫃投信買賣超", update_otc, "trustOtc", fetch_otc_trust)
+    attempt("上櫃個股行情", update_otc, "otc", fetch_otc_quotes)
+    attempt("上櫃個股歷史", seed_otc)
 
     files = sorted(DAYS.glob("*.json"))
     for f in files[:-KEEP_DAYS]:

@@ -41,7 +41,8 @@
 | 主動式 ETF 每日買賣 | 投信官網每天公布的持股，前後兩天相減。目前支援統一、中信、復華、群益；群益只提供最新一天，所以從第一次執行那天開始累積 |
 | ETF 外資買賣超與融資的歷史、重電股成交金額的歷史 | FinMind，之後每天用證交所的資料 |
 | 類股成交比重 | 證交所 `afterTrading/BFIAMU`；重電用 `themes.txt` 的名單加總 |
-| 上櫃個股外資買賣超 | 櫃買中心開放資料 `tpex_3insti_daily_trading`，只提供最新一天 |
+| 上櫃個股外資、投信買賣超 | 櫃買中心開放資料 `tpex_3insti_daily_trading`，只提供最新一天 |
+| 上櫃個股行情（成交量突然增加） | 櫃買中心開放資料 `tpex_mainboard_quotes`，只提供最新一天 |
 | 信用交易統計（上櫃） | 櫃買中心開放資料 `tpex_mainboard_margin_balance`，只提供最新一天，沒有融資金額 |
 | 價平選擇權報價與每分鐘走勢 | 期交所開放資料「選擇權每日交易行情」「每日選擇權每筆成交資料」 |
 | P/C 未平倉比、價平和、價平和每日歷史（與上週比） | 用 FinMind `TaiwanOptionDaily` 計算，當天傍晚就有；FinMind 沒有時用期交所。未平倉比不含當天到期的合約，和期交所算法相同 |
@@ -55,6 +56,7 @@
 | 三大法人小台、微台淨口數；台指期、各月合約未平倉、法人期貨與選擇權部位的歷史（約 13 個月） | FinMind，免費方案限非商業用途，須標示來源 |
 
 大戶持股只提供最新一週，所以每週存一份累積。2026/4/30 到 12/18 的資料由公開備份 [wirelessr/tdcc-opendata-archive](https://github.com/wirelessr/tdcc-opendata-archive) 保存的集保原始 CSV 轉換而來（集保資料採政府資料開放授權條款第 1 版）。
+上櫃個股 2026/11/27 到 12/31 的資料在 `otc-seed.json.gz`，由公開備份 [johnsophia-hub/tw-market-opendata-daily](https://github.com/johnsophia-hub/tw-market-opendata-daily) 保存的櫃買中心開放資料整理而來（資料採政府資料開放授權條款第 1 版）。
 分時走勢與分 K 從最近 20 個交易日起逐日累積。
 期交所開放資料只提供最新交易日（P/C 比約 20 天），所以選擇權各履約價的未平倉、大額交易人從第一次執行那天開始累積。
 抓取失敗的項目會記在 `site/data/status.json`。
